@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Trade-In Nairobi</title>
+    <meta name="description"
+        content="Buy, sell, or trade student furniture in Nairobi. Find affordable desks, chairs, beds & more.">
+
+    <!-- Google Fonts: Poppins & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600;700&display=swap"
+        rel="stylesheet">
+
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <header>
+        <h1>Student Furniture Auction</h1>
+        <p>Trade or Sell your items easily in Nairobi</p>
+        <nav class="main-nav">
+            <a href="index.html" class="nav-link active">🏠 Home</a>
+            <a href="dashboard.html" class="nav-link">📊 Dashboard</a>
+            <a href="#" id="auth-nav-btn" class="nav-link" onclick="openAuthModal(); return false;">🔑 Login</a>
+        </nav>
+        <button id="theme-toggle" aria-label="Toggle Dark Mode">🌙</button>
+    </header>
+
+    <section id="add-item-form" class="form-container">
+        <h2>List Your Furniture</h2>
+        <form id="furniture-form">
+            <div class="form-group">
+                <input type="text" id="itemName" placeholder="Item Name (e.g. My Study Desk)" required>
+                <input type="text" id="itemLocation" placeholder="Location (e.g. Madaraka)" required>
+            </div>
+            <div class="form-group">
+                <input type="tel" id="sellerPhone" placeholder="WhatsApp Number (e.g. 2547...)" required>
+            </div>
+            <div class="form-group">
+                <input type="number" id="itemBid" placeholder="Starting Price (KES)" required>
+                <select id="itemCategory" required>
+                    <option value="" disabled selected>Select Category</option>
+                    <option value="Seating">🪑 Seating (Chairs, Sofas)</option>
+                    <option value="Tables">🗄️ Tables & Desks</option>
+                    <option value="Storage">📦 Storage (Cabinets, Wardrobes)</option>
+                    <option value="Sleeping">🛏️ Sleeping (Beds, Mattresses)</option>
+                    <option value="Electronics">🔌 Electronics & Appliances</option>
+                    <option value="Other">✨ Other</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <select id="itemCondition">
+                    <option value="Used - Good">Used - Good</option>
+                    <option value="Used - Like New">Used - Like New</option>
+                    <option value="New">New</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <input type="file" id="itemImage" accept="image/*" required>
+                <div class="trade-in-box">
+                    <label for="itemTradeIn">Open to Trade-in?</label>
+                    <input type="checkbox" id="itemTradeIn">
+                </div>
+            </div>
+            <div id="image-preview-container" class="hidden">
+                <img id="preview-img" alt="Image Preview">
+            </div>
+            <button type="submit" id="submit-btn">Post to Auction</button>
+        </form>
+    </section>
+
+    <section class="search-container">
+        <div class="search-wrapper">
+            <input type="text" id="searchInput" placeholder="Search by item name or location..."
+                onkeyup="filterItems()">
+        </div>
+        <div class="filter-container">
+            <select id="sortPrice" onchange="filterItems()">
+                <option value="newest">Newest First</option>
+                <option value="asc">Price: Low to High</option>
+                <option value="desc">Price: High to Low</option>
+            </select>
+            <select id="filterCondition" onchange="filterItems()">
+                <option value="all">Condition: Any</option>
+                <option value="Used - Good">Used - Good</option>
+                <option value="Used - Like New">Used - Like New</option>
+                <option value="New">New</option>
+            </select>
+        </div>
+    </section>
+
+    <!-- Category Pills -->
+    <div id="category-pills" class="category-scroll">
+        <button class="cat-pill active" data-category="all" onclick="filterByCategory('all', this)">All</button>
+        <button class="cat-pill" data-category="favorites" onclick="filterByCategory('favorites', this)">❤️
+            Saved</button>
+        <button class="cat-pill" data-category="Seating" onclick="filterByCategory('Seating', this)">🪑 Seating</button>
+        <button class="cat-pill" data-category="Tables" onclick="filterByCategory('Tables', this)">🗄️ Tables</button>
+        <button class="cat-pill" data-category="Storage" onclick="filterByCategory('Storage', this)">📦 Storage</button>
+        <button class="cat-pill" data-category="Sleeping" onclick="filterByCategory('Sleeping', this)">🛏️
+            Sleeping</button>
+        <button class="cat-pill" data-category="Electronics" onclick="filterByCategory('Electronics', this)">🔌
+            Electronics</button>
+        <button class="cat-pill" data-category="Other" onclick="filterByCategory('Other', this)">✨ Other</button>
+    </div>
+
+    <main class="grid-container" id="listings-container">
+        <div id="no-results" class="hidden"
+            style="text-align:center; grid-column: 1/-1; padding: 40px; color: #7f8c8d;">
+            <h3>No items found 🔍</h3>
+            <p>Try adjusting your search terms.</p>
+        </div>
+        <!-- Items will be injected here by script.js -->
+    </main>
+
+    <!-- Bid History Modal -->
+    <div id="history-modal" class="modal-overlay hidden">
+        <div class="modal-content">
+            <h3>Bid History — <span id="history-item-name">Item</span></h3>
+            <ul id="history-list"
+                style="list-style:none; padding:0; margin:0 0 20px 0; max-height:250px; overflow-y:auto; text-align:left;">
+            </ul>
+            <button onclick="closeHistoryModal()" class="secondary-btn">Close</button>
+        </div>
+    </div>
+
+    <div id="bid-modal" class="modal-overlay hidden">
+        <div class="modal-content">
+            <h3>Confirm Your Bid</h3>
+            <p>You are about to place a bid of <strong id="modal-bid-amount">KES 0</strong> on <strong
+                    id="modal-item-name">Item Name</strong>.</p>
+            <div class="modal-actions">
+                <button id="cancel-bid-btn" class="secondary-btn">Cancel</button>
+                <button id="confirm-bid-btn" class="primary-btn">Confirm Bid</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Auth Modal -->
+    <div id="auth-modal" class="modal-overlay hidden">
+        <div class="modal-content" style="max-width:420px; text-align:left;">
+            <h3 id="auth-modal-title" style="text-align:center;">🔑 Sign In</h3>
+            <div id="auth-error" class="hidden"
+                style="background:#ffe0e0; color:#c0392b; padding:10px; border-radius:8px; margin-bottom:15px; font-size:0.9rem; text-align:center;">
+            </div>
+            <!-- Login Form -->
+            <div id="auth-login-form">
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Phone
+                        Number</label>
+                    <input type="tel" id="authPhone" placeholder="254712345678"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:18px;">
+                    <label
+                        style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Password</label>
+                    <input type="password" id="authPassword" placeholder="Your password"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <button onclick="handleLogin()" class="primary-btn" style="width:100%; border-radius:10px;">Sign
+                    In</button>
+                <p style="text-align:center; margin-top:14px; font-size:0.9rem; color:var(--text-muted);">New here? <a
+                        href="#" onclick="showRegisterForm(); return false;"
+                        style="color:#667eea; font-weight:600;">Create Account</a></p>
+            </div>
+            <!-- Register Form -->
+            <div id="auth-register-form" class="hidden">
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Full
+                        Name</label>
+                    <input type="text" id="regName" placeholder="e.g. Felix Robinson"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Phone
+                        Number</label>
+                    <input type="tel" id="regPhone" placeholder="254712345678"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:12px;">
+                    <label
+                        style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Location</label>
+                    <input type="text" id="regLocation" placeholder="e.g. Westlands, Nairobi"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:18px;">
+                    <label
+                        style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Password</label>
+                    <input type="password" id="regPassword" placeholder="Min 6 characters"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <button onclick="handleRegister()" class="primary-btn"
+                    style="width:100%; border-radius:10px; background:linear-gradient(135deg, #11998e 0%, #38ef7d 100%);">Create
+                    Account</button>
+                <p style="text-align:center; margin-top:14px; font-size:0.9rem; color:var(--text-muted);">Already have
+                    an account? <a href="#" onclick="showLoginForm(); return false;"
+                        style="color:#667eea; font-weight:600;">Sign In</a></p>
+            </div>
+            <button onclick="closeAuthModal()"
+                style="position:absolute; top:10px; right:14px; background:none; border:none; font-size:20px; cursor:pointer; color:var(--text-muted); width:auto; padding:5px; box-shadow:none;">&times;</button>
+        </div>
+    </div>
+
+    <div id="toast-container"></div>
+
+    <footer>
+        <div class="footer-content">
+            <div class="footer-brand">
+                <h3>Student Furniture Auction</h3>
+                <p>The #1 marketplace for student furniture in Nairobi.</p>
+            </div>
+            <div class="footer-links">
+                <a href="index.html">Home</a>
+                <a href="dashboard.html">Seller Dashboard</a>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            <p>&copy; 2026 Nairobi Auction. Built for students, by students.</p>
+        </div>
+    </footer>
+
+    <script src="api.js"></script>
+    <script src="script.js"></script>
+</body>
+
+</html>
