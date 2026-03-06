@@ -69,10 +69,9 @@ const itemSchema = new mongoose.Schema({
 // Text index for search
 itemSchema.index({ name: 'text', description: 'text', location: 'text' });
 
-// Auto-expire: mark items as expired when queried past expiresAt
-itemSchema.pre(/^find/, function (next) {
-    // Only auto-update on certain queries if needed
-    next();
+// Auto-expire: hook placeholder for future auto-expire logic
+itemSchema.pre(/^find/, function () {
+    // Could auto-update expired items here in the future
 });
 
 module.exports = mongoose.model('Item', itemSchema);

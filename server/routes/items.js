@@ -53,6 +53,30 @@ router.get('/', optionalAuth, async (req, res) => {
     }
 });
 
+// GET /api/items/my — get current user's listings (auth required)
+router.get('/my', protect, async (req, res) => {
+    try {
+        const items = await Item.find({ seller: req.user._id })
+            .populate('seller', 'name phone location')
+            .sort({ createdAt: -1 });
+        res.json(items);
+    } catch (err) {
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// GET /api/items/seller/:userId — get all items by a seller (public)
+router.get('/seller/:userId', async (req, res) => {
+    try {
+        const items = await Item.find({ seller: req.params.userId })
+            .populate('seller', 'name phone location')
+            .sort({ createdAt: -1 });
+        res.json(items);
+    } catch (err) {
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 // GET /api/items/:id — get single item (increments views)
 router.get('/:id', optionalAuth, async (req, res) => {
     try {
@@ -144,18 +168,6 @@ router.delete('/:id', protect, async (req, res) => {
 
         await Item.findByIdAndDelete(req.params.id);
         res.json({ message: 'Item deleted' });
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
-});
-
-// GET /api/items/seller/:userId — get all items by a seller
-router.get('/seller/:userId', async (req, res) => {
-    try {
-        const items = await Item.find({ seller: req.params.userId })
-            .populate('seller', 'name phone location')
-            .sort({ createdAt: -1 });
-        res.json(items);
     } catch (err) {
         res.status(500).json({ message: 'Server error' });
     }

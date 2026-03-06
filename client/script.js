@@ -1,55 +1,73 @@
-// Cleaned / Debugged script.js (aligned with index.html)
+// =============================================
+// script.js — Nairobi Auction Frontend Logic
+// Now powered by the Express/MongoDB backend API!
+//
+// 📚 KEY CONCEPT: This file used to store everything in localStorage
+// (browser memory). Now it talks to the real server using api.js.
+// The pattern: call NairobiAPI.apiSomething() → server processes →
+// server responds with data → we render it on screen.
+// =============================================
 
-// 1. SELECT ELEMENTS
+// ---- Element References ----
 const furnitureForm = document.getElementById('furniture-form');
 const listingsContainer = document.getElementById('listings-container');
 const submitBtn = document.getElementById('submit-btn');
-
-let editingItemId = null; // Track if we are editing
-
-// Modal Elements
 const bidModal = document.getElementById('bid-modal');
 const modalBidAmount = document.getElementById('modal-bid-amount');
 const modalItemName = document.getElementById('modal-item-name');
 const confirmBidBtn = document.getElementById('confirm-bid-btn');
 const cancelBidBtn = document.getElementById('cancel-bid-btn');
-
-let pendingBidItem = null;
-let pendingBidAmount = 0;
-
-// Preview & Toast Elements
 const imageInput = document.getElementById('itemImage');
 const previewContainer = document.getElementById('image-preview-container');
 const previewImg = document.getElementById('preview-img');
 const toastContainer = document.getElementById('toast-container');
 const noResultsMsg = document.getElementById('no-results');
-
 const sortPriceSelect = document.getElementById('sortPrice');
 const filterConditionSelect = document.getElementById('filterCondition');
-
 const themeToggle = document.getElementById('theme-toggle');
 
-// 2. LOAD DATA ON STARTUP
+// ---- State Variables ----
+let editingItemId = null;      // Tracks which item we're editing (null = creating new)
+let pendingBidItem = null;     // The item being bid on (set when modal opens)
+let pendingBidAmount = 0;      // The amount to bid
+window.currentItems = [];      // Items currently loaded from API
+window.currentCategory = 'all'; // Active category filter
+
+// 📚 CONCEPT: We keep items in memory (window.currentItems) after
+// fetching from the API. This avoids re-fetching for every filter/sort.
+// But we always fetch fresh data when the page loads or after changes.
+
+const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000; // 48 hours
+const API = window.NairobiAPI; // Shorthand for our API helper
+
+// =============================================
+// STARTUP — Runs when page loads
+// =============================================
 document.addEventListener('DOMContentLoaded', () => {
     initTheme();
-    updateAuthUI(); // Update login/logout button
+    updateAuthUI();
 
-    // Check if we are on details page
+    // 📚 CONCEPT: URLSearchParams lets you read query strings
+    // e.g., details.html?id=abc123 → urlParams.get('id') === 'abc123'
     const urlParams = new URLSearchParams(window.location.search);
     const detailId = urlParams.get('id');
 
     if (detailId) {
+        // We're on the details page
         loadDetailItem(detailId);
     } else if (document.getElementById('dash-login')) {
-        // Dashboard page — auto-login if session exists
+        // We're on the dashboard page
         loadDashboard();
     } else {
-        // Main page logic
-        if (typeof loadItems === 'function') loadItems();
-        if (typeof setupImagePreview === 'function') setupImagePreview();
+        // We're on the main page — load items from API
+        loadItems();
+        setupImagePreview();
     }
 });
 
+// =============================================
+// THEME TOGGLE (Dark/Light Mode)
+// =============================================
 function initTheme() {
     const savedTheme = localStorage.getItem('nairobi_theme');
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -70,47 +88,34 @@ function initTheme() {
 }
 
 // =============================================
-// FAVORITES SYSTEM
+// TOAST NOTIFICATIONS
 // =============================================
-function getFavorites() {
-    return JSON.parse(localStorage.getItem('nairobi_favorites')) || [];
-}
+function showToast(message, type = 'success') {
+    if (!toastContainer) return;
 
-function isFavorite(id) {
-    return getFavorites().includes(String(id));
-}
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `
+        <span>${type === 'success' ? '✅' : '⚠️'}</span>
+        <span>${message}</span>
+    `;
 
-function toggleFavorite(id) {
-    let favs = getFavorites();
-    const idStr = String(id);
-    if (favs.includes(idStr)) {
-        favs = favs.filter(f => f !== idStr);
-        showToast('Removed from saved items', 'success');
-    } else {
-        favs.push(idStr);
-        showToast('Saved to favorites! ❤️', 'success');
-    }
-    localStorage.setItem('nairobi_favorites', JSON.stringify(favs));
+    toastContainer.appendChild(toast);
 
-    // Update heart button visually without full re-render
-    const btn = document.querySelector(`.fav-btn[data-fav-id="${idStr}"]`);
-    if (btn) {
-        btn.classList.toggle('active');
-        btn.innerText = btn.classList.contains('active') ? '❤️' : '🤍';
-        btn.classList.add('bounce');
-        setTimeout(() => btn.classList.remove('bounce'), 400);
-    }
+    setTimeout(() => {
+        toast.style.animation = 'fadeOut 0.5s ease forwards';
+        setTimeout(() => toast.remove(), 500);
+    }, 3000);
 }
-window.toggleFavorite = toggleFavorite;
 
 // =============================================
 // COUNTDOWN TIMER SYSTEM
 // =============================================
-const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000; // 48 hours
-
 function getTimeRemaining(expiresAt) {
-    const now = Date.now();
-    const diff = expiresAt - now;
+    // 📚 CONCEPT: expiresAt can be a Date string from MongoDB or a timestamp.
+    // new Date() handles both formats. Date.now() gives current time in ms.
+    const expiresMs = new Date(expiresAt).getTime();
+    const diff = expiresMs - Date.now();
     if (diff <= 0) return { hours: 0, minutes: 0, seconds: 0, expired: true, totalMs: 0 };
 
     const hours = Math.floor(diff / (1000 * 60 * 60));
@@ -129,7 +134,7 @@ function formatCountdown(tr) {
 
 function updateAllCountdowns() {
     document.querySelectorAll('.countdown[data-expires]').forEach(el => {
-        const expiresAt = parseInt(el.dataset.expires, 10);
+        const expiresAt = el.dataset.expires;
         const tr = getTimeRemaining(expiresAt);
         el.textContent = (tr.expired ? '🔴 ' : '⏱ ') + formatCountdown(tr);
         el.classList.toggle('expired', tr.expired);
@@ -137,55 +142,114 @@ function updateAllCountdowns() {
     });
 }
 
-// Global timer — updates every second
+// Update countdowns every second
 setInterval(updateAllCountdowns, 1000);
 
-function loadItems() {
-    let items = JSON.parse(localStorage.getItem('nairobi_items'));
+// =============================================
+// LOAD ITEMS FROM API
+// =============================================
+// 📚 CONCEPT: async/await
+// - "async" before a function means it can use "await" inside
+// - "await" pauses execution until the server responds
+// - This prevents trying to render items before they're loaded
+// Without async/await, you'd need callbacks or .then() chains
+async function loadItems() {
+    try {
+        // 📚 This calls GET /api/items on our server
+        // The server queries MongoDB and returns { items: [...], total, page, totalPages }
+        const data = await API.apiGetItems({ limit: 50 });
 
-    // SEED INITIAL DATA IF EMPTY
-    if (!items || items.length === 0) {
-        items = [
-            {
-                id: 'seed-1',
-                name: 'Modern Couch',
-                location: 'Westlands, Nairobi',
-                price: 5000,
-                condition: 'Used - Good',
-                category: 'Seating',
-                tradeIn: true,
-                image: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=400',
-                phone: '254700000000',
-                bidHistory: [],
-                expiresAt: Date.now() + AUCTION_DURATION_MS
-            },
-            {
-                id: 'seed-2',
-                name: 'Queen Size Bed',
-                location: 'Juja (JKUAT Area)',
-                price: 12000,
-                condition: 'Used - Like New',
-                category: 'Sleeping',
-                tradeIn: false,
-                image: 'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=400',
-                phone: '254700000000',
-                bidHistory: [],
-                expiresAt: Date.now() + AUCTION_DURATION_MS
-            }
-        ];
-        localStorage.setItem('nairobi_items', JSON.stringify(items));
+        if (data && data.items) {
+            window.currentItems = data.items;
+        } else {
+            // Server might be offline — that's OK, show empty state
+            window.currentItems = [];
+        }
+    } catch (err) {
+        console.error('Failed to load items:', err);
+        window.currentItems = [];
     }
 
-    // Initial Render
     filterItems();
 }
 
+// =============================================
+// FAVORITES SYSTEM
+// =============================================
+// 📚 CONCEPT: Hybrid approach — logged-in users use server-side favorites,
+// guests use localStorage. This is a common pattern in real apps!
+
+function getFavorites() {
+    return JSON.parse(localStorage.getItem('nairobi_favorites')) || [];
+}
+
+function isFavorite(id) {
+    const idStr = String(id);
+    if (API.isLoggedIn()) {
+        // Check against user's server-side favorites (loaded on login)
+        const user = API.getCurrentUser();
+        return (user.favorites || []).map(f => String(f)).includes(idStr);
+    }
+    return getFavorites().includes(idStr);
+}
+
+async function toggleFavorite(id) {
+    const idStr = String(id);
+
+    if (API.isLoggedIn()) {
+        // 📚 CONCEPT: When logged in, we call the API to toggle favorite
+        // The server adds/removes it from the user's favorites array in MongoDB
+        try {
+            const result = await API.apiToggleFavorite(idStr);
+            if (result) {
+                // Update local user data so isFavorite() works immediately
+                const user = API.getCurrentUser();
+                if (result.favorited) {
+                    user.favorites = user.favorites || [];
+                    user.favorites.push(idStr);
+                    showToast('Saved to favorites! ❤️', 'success');
+                } else {
+                    user.favorites = (user.favorites || []).filter(f => String(f) !== idStr);
+                    showToast('Removed from saved items', 'success');
+                }
+                API.setCurrentUser ? null : localStorage.setItem('nairobi_user', JSON.stringify(user));
+            }
+        } catch (err) {
+            showToast('Failed to update favorite', 'error');
+        }
+    } else {
+        // Guest mode — use localStorage
+        let favs = getFavorites();
+        if (favs.includes(idStr)) {
+            favs = favs.filter(f => f !== idStr);
+            showToast('Removed from saved items', 'success');
+        } else {
+            favs.push(idStr);
+            showToast('Saved to favorites! ❤️', 'success');
+        }
+        localStorage.setItem('nairobi_favorites', JSON.stringify(favs));
+    }
+
+    // Update heart button visually without full re-render
+    const btn = document.querySelector(`.fav-btn[data-fav-id="${idStr}"]`);
+    if (btn) {
+        const nowFav = isFavorite(idStr);
+        btn.classList.toggle('active', nowFav);
+        btn.innerText = nowFav ? '❤️' : '🤍';
+        btn.classList.add('bounce');
+        setTimeout(() => btn.classList.remove('bounce'), 400);
+    }
+}
+window.toggleFavorite = toggleFavorite;
+
+// =============================================
+// IMAGE PREVIEW & COMPRESSION
+// =============================================
 function setupImagePreview() {
     if (imageInput) {
         imageInput.addEventListener('change', function () {
             const file = this.files[0];
             if (file) {
-                // Use compression for preview too (optional, but good for consistency)
                 compressImage(file, (compressedDataUrl) => {
                     previewImg.src = compressedDataUrl;
                     previewContainer.classList.remove('hidden');
@@ -198,7 +262,9 @@ function setupImagePreview() {
     }
 }
 
-// Helper: Compress Image using Canvas
+// 📚 CONCEPT: Canvas-based image compression
+// We draw the image onto a hidden <canvas>, then export it as a smaller JPEG.
+// This reduces upload size from ~5MB to ~100KB — crucial for base64 encoding!
 function compressImage(file, callback) {
     const reader = new FileReader();
     reader.readAsDataURL(file);
@@ -207,10 +273,10 @@ function compressImage(file, callback) {
         img.src = event.target.result;
         img.onload = function () {
             const canvas = document.createElement('canvas');
-            const maxWidth = 800; // Max width for optimization
+            const maxWidth = 800;
             const scaleSize = maxWidth / img.width;
-            const newWidth = (img.width > maxWidth) ? maxWidth : img.width;
-            const newHeight = (img.width > maxWidth) ? (img.height * scaleSize) : img.height;
+            const newWidth = img.width > maxWidth ? maxWidth : img.width;
+            const newHeight = img.width > maxWidth ? img.height * scaleSize : img.height;
 
             canvas.width = newWidth;
             canvas.height = newHeight;
@@ -218,74 +284,92 @@ function compressImage(file, callback) {
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, newWidth, newHeight);
 
-            // Compress to JPEG at 0.7 quality
+            // 0.7 = 70% quality (good balance of size vs quality)
             const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
             callback(dataUrl);
-        }
-    }
+        };
+    };
 }
 
-// 3. THE SUBMISSION LOGIC
+// =============================================
+// FORM SUBMISSION — Create / Update Items via API
+// =============================================
+// 📚 CONCEPT: The form handler is now async because it talks to the server.
+// We check if the user is logged in first (backend requires auth for POST/PUT).
 if (furnitureForm) {
-    furnitureForm.addEventListener('submit', function (event) {
+    furnitureForm.addEventListener('submit', async function (event) {
         event.preventDefault();
 
+        // 📚 CONCEPT: Protected routes need authentication.
+        // Our backend's "protect" middleware checks for a JWT token.
+        // If not logged in, we show a friendly message instead of a 401 error.
+        if (!API.isLoggedIn()) {
+            showToast('Please log in to post items 🔑', 'error');
+            openAuthModal();
+            return;
+        }
+
+        // Collect form data
         const itemData = {
-            id: editingItemId ? editingItemId : Date.now(), // Keep old ID if editing
             name: document.getElementById('itemName').value.trim(),
             location: document.getElementById('itemLocation').value.trim(),
-            phone: document.getElementById('sellerPhone').value.trim(),
             price: parseInt(document.getElementById('itemBid').value, 10) || 0,
-            condition: document.getElementById('itemCondition').value,
             category: document.getElementById('itemCategory').value,
+            condition: document.getElementById('itemCondition').value,
             tradeIn: document.getElementById('itemTradeIn').checked,
-            image: "",
-            bidHistory: [], // Will preserve this below if editing
-            expiresAt: Date.now() + AUCTION_DURATION_MS
+            image: ''
         };
 
+        // Handle image
         const imageFile = document.getElementById('itemImage').files[0];
 
-        // If editing, preserve old image if no new one selected, and preserve bid history
-        if (editingItemId) {
-            let items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-            const oldItem = items.find(i => String(i.id) === String(editingItemId));
-            if (oldItem) {
-                itemData.bidHistory = oldItem.bidHistory || [];
-                if (!imageFile) {
-                    itemData.image = oldItem.image;
-                }
+        const doSubmit = async (imageDataUrl) => {
+            if (imageDataUrl) {
+                itemData.image = imageDataUrl;
             }
-        }
+
+            try {
+                submitBtn.disabled = true;
+                submitBtn.textContent = editingItemId ? 'Updating...' : 'Posting...';
+
+                if (editingItemId) {
+                    // 📚 CONCEPT: PUT request updates an existing resource
+                    // The backend checks that you own this item before allowing the update
+                    await API.apiUpdateItem(editingItemId, itemData);
+                    showToast('Item updated! 📝', 'success');
+                } else {
+                    // 📚 CONCEPT: POST request creates a new resource
+                    // The backend automatically sets you as the seller via req.user
+                    await API.apiCreateItem(itemData);
+                    showToast('Item listed successfully! 🚀', 'success');
+                }
+
+                // Reset form and reload items
+                furnitureForm.reset();
+                resetPreview();
+                editingItemId = null;
+                submitBtn.innerText = 'Post to Auction';
+                submitBtn.style.backgroundColor = '';
+                submitBtn.disabled = false;
+
+                await loadItems(); // Refresh from server
+            } catch (err) {
+                showToast(err.message || 'Failed to save item', 'error');
+                submitBtn.disabled = false;
+                submitBtn.textContent = editingItemId ? 'Update Listing' : 'Post to Auction';
+            }
+        };
 
         if (imageFile) {
-            compressImage(imageFile, (compressedDataUrl) => {
-                itemData.image = compressedDataUrl;
-                saveItem(itemData);
-                finishSubmit(editingItemId ? "Item updated! 📝" : "Item listed successfully! 🚀");
-            });
+            compressImage(imageFile, doSubmit);
+        } else if (editingItemId) {
+            // Editing without new image — keep old image (send empty, backend keeps existing)
+            doSubmit(null);
         } else {
-            // If editing and no new image, we handled it above. 
-            // If new listing and no image, use fallback.
-            if (!editingItemId) {
-                itemData.image = "https://images.unsplash.com/photo-1586023492125-27b2c045efd7?w=400";
-            }
-            saveItem(itemData);
-            finishSubmit(editingItemId ? "Item updated! 📝" : "Item listed successfully! 🚀");
+            // New listing without image — use placeholder
+            doSubmit('https://images.unsplash.com/photo-1586023492125-27b2c045efd7?w=400');
         }
     });
-}
-
-function finishSubmit(message) {
-    filterItems();
-    furnitureForm.reset();
-    resetPreview();
-    showToast(message, "success");
-
-    // Reset Edit Mode
-    editingItemId = null;
-    submitBtn.innerText = "Post to Auction";
-    submitBtn.style.backgroundColor = ""; // Reset color
 }
 
 function resetPreview() {
@@ -293,60 +377,113 @@ function resetPreview() {
     if (previewImg) previewImg.src = '';
 }
 
-function showToast(message, type = 'success') {
-    if (!toastContainer) return;
+// =============================================
+// FILTER, SORT & SEARCH — Client-side on loaded data
+// =============================================
+// 📚 CONCEPT: We fetch ALL items once, then filter/sort in JavaScript.
+// For small datasets this is fast. For huge apps, you'd send filter
+// params to the server and let MongoDB do the filtering.
+function filterItems() {
+    let items = [...window.currentItems]; // Copy to avoid mutating original
 
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
-    toast.innerHTML = `
-        <span>${type === 'success' ? '✅' : '⚠️'}</span>
-        <span>${message}</span>
-    `;
+    // 1. Search by name or location
+    const query = document.getElementById('searchInput')?.value.toLowerCase() || '';
+    if (query) {
+        items = items.filter(item => {
+            const name = (item.name || '').toLowerCase();
+            const location = (item.location || '').toLowerCase();
+            return name.includes(query) || location.includes(query);
+        });
+    }
 
-    toastContainer.appendChild(toast);
+    // 2. Filter by Condition
+    const conditionFilter = document.getElementById('filterCondition')?.value || 'all';
+    if (conditionFilter !== 'all') {
+        items = items.filter(item => item.condition === conditionFilter);
+    }
 
-    // Remove after 3 seconds
-    setTimeout(() => {
-        toast.style.animation = 'fadeOut 0.5s ease forwards';
-        setTimeout(() => toast.remove(), 500);
-    }, 3000);
+    // 3. Sort
+    const sortMode = document.getElementById('sortPrice')?.value || 'newest';
+    if (sortMode === 'asc') {
+        items.sort((a, b) => (a.price || 0) - (b.price || 0));
+    } else if (sortMode === 'desc') {
+        items.sort((a, b) => (b.price || 0) - (a.price || 0));
+    } else {
+        // Newest first (by creation date from MongoDB)
+        items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    }
+
+    // 4. Category / Favorites filter
+    if (window.currentCategory === 'favorites') {
+        items = items.filter(item => isFavorite(item._id || item.id));
+    } else if (window.currentCategory && window.currentCategory !== 'all') {
+        items = items.filter(item => item.category === window.currentCategory);
+    }
+
+    renderItems(items);
+
+    // Show/hide empty state
+    if (noResultsMsg) {
+        noResultsMsg.classList.toggle('hidden', items.length > 0);
+    }
 }
 
-// 4. FUNCTION TO RENDER ALL ITEMS
+// =============================================
+// RENDER ITEMS — Build the card grid
+// =============================================
+// 📚 CONCEPT: MongoDB uses _id (with underscore). Our old code used "id".
+// We use (item._id || item.id) to handle both formats gracefully.
+// The "seller" field is now an object { name, phone, location } thanks to
+// Mongoose's .populate() — before it was just a phone string.
 function renderItems(itemsToRender) {
     if (!listingsContainer) return;
 
-    // Clear current list
-    const existingItems = listingsContainer.querySelectorAll('.item');
-    existingItems.forEach(el => el.remove());
+    // Clear existing cards
+    listingsContainer.querySelectorAll('.item').forEach(el => el.remove());
 
     itemsToRender.forEach((item, index) => {
-        const newCard = document.createElement('div');
-        newCard.classList.add('item', 'card-enter');
-        newCard.style.animationDelay = `${index * 0.08}s`;
-        newCard.setAttribute('data-id', String(item.id));
+        const card = document.createElement('div');
+        card.classList.add('item', 'card-enter');
+        card.style.animationDelay = `${index * 0.08}s`;
 
-        // escape values
+        // 📚 CONCEPT: MongoDB uses _id, our old code used id
+        const itemId = item._id || item.id;
+        card.setAttribute('data-id', String(itemId));
+
+        // Safely extract values
         const safeName = String(item.name || '').replace(/'/g, "\\'");
         const safeLocation = String(item.location || '').replace(/'/g, "\\'");
-        const safeId = String(item.id).replace(/'/g, "\\'");
-        const safePhone = String(item.phone || '254700000000').replace(/'/g, "\\'");
+        const safeId = String(itemId).replace(/'/g, "\\'");
+
+        // 📚 CONCEPT: .populate() transforms seller from an ObjectId to an object
+        // So item.seller is now { _id, name, phone, location } instead of just an ID
+        const sellerPhone = item.seller?.phone || '254700000000';
+        const safePhone = String(sellerPhone).replace(/'/g, "\\'");
 
         const tradeInBadge = item.tradeIn ? `<span class="badge">Trade-in Available</span>` : '';
-        const favActive = isFavorite(item.id) ? 'active' : '';
-        const favEmoji = isFavorite(item.id) ? '❤️' : '🤍';
+        const favActive = isFavorite(itemId) ? 'active' : '';
+        const favEmoji = isFavorite(itemId) ? '❤️' : '🤍';
 
-        // Countdown
-        const expiresAt = item.expiresAt || (Date.now() + AUCTION_DURATION_MS);
+        // Countdown — expiresAt comes as ISO date string from MongoDB
+        const expiresAt = item.expiresAt || new Date(Date.now() + AUCTION_DURATION_MS).toISOString();
         const tr = getTimeRemaining(expiresAt);
         const countdownClass = tr.expired ? 'countdown expired' : (tr.totalMs < 2 * 60 * 60 * 1000 ? 'countdown urgent' : 'countdown');
         const countdownText = (tr.expired ? '🔴 ' : '⏱ ') + formatCountdown(tr);
 
-        newCard.innerHTML = `
+        // 📚 CONCEPT: We check if the logged-in user owns this item
+        // Only owners should see edit/delete buttons
+        const currentUser = API.getCurrentUser();
+        const isOwner = currentUser && (item.seller?._id === currentUser._id);
+
+        const ownerButtons = isOwner ? `
             <div style="position: absolute; top: 10px; left: 10px; display: flex; gap: 5px; z-index: 5;">
                 <button class="delete-btn" onclick="deleteItem('${safeId}')" style="position:static; margin:0;">&times;</button>
                 <button class="edit-btn" onclick="editItem('${safeId}')" style="background:#f39c12; width:25px; height:25px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; padding:0;">✎</button>
             </div>
+        ` : '';
+
+        card.innerHTML = `
+            ${ownerButtons}
             <button class="fav-btn ${favActive}" data-fav-id="${safeId}" onclick="toggleFavorite('${safeId}')">${favEmoji}</button>
             ${tradeInBadge}
             <div class="${countdownClass}" data-expires="${expiresAt}">${countdownText}</div>
@@ -374,306 +511,195 @@ function renderItems(itemsToRender) {
                 </div>
             </div>
         `;
-        listingsContainer.appendChild(newCard);
+        listingsContainer.appendChild(card);
     });
 }
 
-// 5. LOCAL STORAGE & DATA MANAGEMENT
-function saveItem(item) {
-    let items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-
-    // Check if updating existing
-    const index = items.findIndex(i => String(i.id) === String(item.id));
-    if (index !== -1) {
-        items[index] = item;
-    } else {
-        items.unshift(item); // Add to top if new
-    }
-
-    localStorage.setItem('nairobi_items', JSON.stringify(items));
-}
-
-// Note: loadItems is now at the top.
-
-function deleteItem(id) {
-    const idStr = String(id);
-    let items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-    items = items.filter(item => String(item.id) !== idStr);
-    localStorage.setItem('nairobi_items', JSON.stringify(items));
-    filterItems(); // Re-render
-}
-
-// 6. SEARCH, SORT & FILTER LOGIC
-function filterItems() {
-    let items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-
-    // 1. Search Query
-    const query = document.getElementById('searchInput')?.value.toLowerCase() || '';
-    if (query) {
-        items = items.filter(item => {
-            const name = (item.name || '').toLowerCase();
-            const location = (item.location || '').toLowerCase();
-            return name.includes(query) || location.includes(query);
-        });
-    }
-
-    // 2. Filter by Condition
-    const conditionFilter = document.getElementById('filterCondition')?.value || 'all';
-    if (conditionFilter !== 'all') {
-        items = items.filter(item => item.condition === conditionFilter);
-    }
-
-    // 3. Sort by Price/Date
-    const sortMode = document.getElementById('sortPrice')?.value || 'newest';
-    if (sortMode === 'asc') {
-        items.sort((a, b) => (a.price || 0) - (b.price || 0));
-    } else if (sortMode === 'desc') {
-        items.sort((a, b) => (b.price || 0) - (a.price || 0));
-    } else {
-        // newest is default
-        items.sort((a, b) => (b.id || 0) - (a.id || 0));
-    }
-
-    // 4. Filter by Category / Favorites
-    if (window.currentCategory === 'favorites') {
-        const favs = getFavorites();
-        items = items.filter(item => favs.includes(String(item.id)));
-    } else if (window.currentCategory && window.currentCategory !== 'all') {
-        items = items.filter(item => item.category === window.currentCategory);
-    }
-
-    renderItems(items);
-
-    // Toggle Empty State
-    if (noResultsMsg) {
-        if (items.length === 0) {
-            noResultsMsg.classList.remove('hidden');
-        } else {
-            noResultsMsg.classList.add('hidden');
-        }
-    }
-}
-
-// 8. DETAIL PAGE LOGIC
-function loadDetailItem(id) {
-    const items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-    const item = items.find(i => String(i.id) === String(id));
-
-    const loadingMsg = document.getElementById('loading-msg');
-    const errorMsg = document.getElementById('error-msg');
-    const detailContent = document.getElementById('detail-content');
-    const relatedSection = document.getElementById('related-section');
-
-    if (!document.getElementById('detail-content')) return; // Exit if not on detail page
-
-    if (!item) {
-        if (loadingMsg) loadingMsg.classList.add('hidden');
-        if (errorMsg) errorMsg.classList.remove('hidden');
+// =============================================
+// DELETE ITEM — via API
+// =============================================
+async function deleteItem(id) {
+    if (!API.isLoggedIn()) {
+        showToast('Please log in first', 'error');
         return;
     }
 
-    // Render Main Content
-    const safeName = String(item.name || '').replace(/'/g, "\\'");
-    const safeLocation = String(item.location || '').replace(/'/g, "\\'");
-    const safePhone = String(item.phone || '254700000000').replace(/'/g, "\\'");
+    if (!confirm('Are you sure you want to delete this listing?')) return;
 
-    detailContent.innerHTML = `
-        <div class="detail-image">
-            <img src="${item.image || ''}" alt="${safeName}">
-        </div>
-        <div class="detail-info">
-            <h2>${safeName}</h2>
-            <div class="detail-meta">
-                <p>📍 ${safeLocation} &nbsp; | &nbsp; Condition: ${item.condition}</p>
-                <p>Listed by: +${safePhone}</p>
-            </div>
-            <div class="detail-price">
-                KES ${parseInt(item.price || 0, 10).toLocaleString()}
-            </div>
-            <p>${item.tradeIn ? '✅ Open to Trade-in' : '❌ No Trade-ins'}</p>
-            
-            <div class="action-buttons">
-                <button class="bid-btn" onclick="openBidModal('${safeName}', '${item.price}')" style="background:var(--primary-gradient)">Place a Bid</button>
-                <button class="whatsapp-btn" onclick="contactSeller('${safeName}', '${safeLocation}', '${safePhone}', '${item.price}', '${id}')">
-                    Chat with Seller on WhatsApp
-                </button>
-                <button class="share-btn" onclick="shareItem('${id}')">🔗 Share this Item</button>
-            </div>
-        </div>
-    `;
-
-    if (loadingMsg) loadingMsg.classList.add('hidden');
-    detailContent.classList.remove('hidden');
-
-    // Render Related Items (Random 3 excluding current)
-    const others = items.filter(i => String(i.id) !== String(id));
-    if (others.length > 0) {
-        const related = others.sort(() => 0.5 - Math.random()).slice(0, 3);
-        renderRelatedItems(related);
-        if (relatedSection) relatedSection.classList.remove('hidden');
+    try {
+        await API.apiDeleteItem(id);
+        showToast('Item deleted 🗑️', 'success');
+        await loadItems(); // Refresh from server
+    } catch (err) {
+        showToast(err.message || 'Failed to delete item', 'error');
     }
 }
+window.deleteItem = deleteItem;
 
-function renderRelatedItems(items) {
-    const container = document.getElementById('related-items-container');
-    if (!container) return;
-
-    // Reuse render logic but simpler? Or just reuse renderItems if it targets a generic container (refactor idea for future)
-    // For now, simple injection
-    items.forEach(item => {
-        const div = document.createElement('div');
-        div.classList.add('item');
-        div.innerHTML = `
-            <div class="image-container">
-                 <a href="details.html?id=${item.id}"><img src="${item.image}" alt="${item.name}"></a>
-            </div>
-            <div class="item-details">
-                <a href="details.html?id=${item.id}" style="text-decoration:none; color:inherit;"><h4>${item.name}</h4></a>
-                <p><strong>KES ${parseInt(item.price).toLocaleString()}</strong></p>
-            </div>
-        `;
-        container.appendChild(div);
-    });
-}
-
-function shareItem(id) {
-    const url = window.location.href;
-    navigator.clipboard.writeText(url).then(() => {
-        showToast("Link copied to clipboard! 📋", "success");
-    }).catch(() => {
-        showToast("Failed to copy link", "error");
-    });
-}
-
-// Ensure openBidModal is accessible globally or reuse existing logic
-function openBidModal(name, price) {
-    // Reuse existing modal logic if possible, or duplicate for now
-    // Actually, we need to adapt the existing event delegation to specific function calls for the detail page
-    const modal = document.getElementById('bid-modal');
-    if (modal) {
-        document.getElementById('modal-item-name').innerText = name;
-        // Logic for next bid calculation would be here
-        document.getElementById('modal-bid-amount').innerText = "KES " + (parseInt(price) + 500).toLocaleString();
-        modal.classList.remove('hidden');
-    }
-}
-// 7. EDIT & HISTORY FUNCTIONS
+// =============================================
+// EDIT ITEM — Populate form with existing data
+// =============================================
 function editItem(id) {
-    const items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-    const item = items.find(i => String(i.id) === String(id));
+    // Find item in our current loaded items
+    const item = window.currentItems.find(i => String(i._id || i.id) === String(id));
     if (!item) return;
 
-    // Populate Form
+    // Populate form fields
     document.getElementById('itemName').value = item.name;
     document.getElementById('itemLocation').value = item.location;
-    document.getElementById('sellerPhone').value = item.phone || '';
+
+    // 📚 CONCEPT: The seller phone field was for the old system.
+    // Now the phone comes from the logged-in user's profile.
+    // We still fill it for display but it's not sent to the API.
+    const phoneField = document.getElementById('sellerPhone');
+    if (phoneField) phoneField.value = item.seller?.phone || '';
+
     document.getElementById('itemBid').value = item.price;
     document.getElementById('itemCondition').value = item.condition;
+    if (document.getElementById('itemCategory')) {
+        document.getElementById('itemCategory').value = item.category;
+    }
     document.getElementById('itemTradeIn').checked = item.tradeIn;
 
-    // Handle Image Preview
+    // Show existing image
     if (item.image) {
         previewImg.src = item.image;
         previewContainer.classList.remove('hidden');
     }
 
-    // Set Edit Mode
-    editingItemId = item.id;
-    submitBtn.innerText = "Update Listing";
-    submitBtn.style.backgroundColor = "#f39c12"; // Orange to indicate change
+    // Switch to edit mode
+    editingItemId = item._id || item.id;
+    submitBtn.innerText = 'Update Listing';
+    submitBtn.style.backgroundColor = '#f39c12';
 
-    // Scroll to form
     furnitureForm.scrollIntoView({ behavior: 'smooth' });
-    showToast("Editing mode activated ✏️", "success");
+    showToast('Editing mode activated ✏️', 'success');
 }
+window.editItem = editItem;
 
-function viewHistory(id) {
-    const items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-    const item = items.find(i => String(i.id) === String(id));
-    if (!item) return;
-
+// =============================================
+// BID HISTORY — Fetch from API
+// =============================================
+async function viewHistory(id) {
     const modal = document.getElementById('history-modal');
     const list = document.getElementById('history-list');
     const title = document.getElementById('history-item-name');
+    if (!modal || !list) return;
 
-    title.innerText = item.name;
-    list.innerHTML = '';
+    const item = window.currentItems.find(i => String(i._id || i.id) === String(id));
+    if (title) title.innerText = item?.name || 'Item';
 
-    if (!item.bidHistory || item.bidHistory.length === 0) {
-        list.innerHTML = '<li style="padding:10px; color:#999;">No bids yet. Start the bidding!</li>';
-    } else {
-        // Sort history new -> old
-        const sortedHistory = [...item.bidHistory].sort((a, b) => b.timestamp - a.timestamp);
-
-        sortedHistory.forEach(bid => {
-            const date = new Date(bid.timestamp).toLocaleString();
-            const li = document.createElement('li');
-            li.style.padding = "10px";
-            li.style.borderBottom = "1px solid #eee";
-            li.innerHTML = `<strong>KES ${bid.amount.toLocaleString()}</strong> <span style="font-size:0.85em; color:#888; float:right;">${date}</span>`;
-            list.appendChild(li);
-        });
-    }
-
+    list.innerHTML = '<li style="padding:10px; color:#999;">Loading bids...</li>';
     modal.classList.remove('hidden');
+
+    try {
+        // 📚 CONCEPT: GET /api/bids/:itemId returns all bids for an item
+        // Each bid has { bidder: { name, phone }, amount, createdAt }
+        const bids = await API.apiGetBidHistory(id);
+
+        list.innerHTML = '';
+
+        if (!bids || bids.length === 0) {
+            list.innerHTML = '<li style="padding:10px; color:#999;">No bids yet. Start the bidding!</li>';
+        } else {
+            bids.forEach(bid => {
+                const date = new Date(bid.createdAt).toLocaleString();
+                const bidderName = bid.bidder?.name || 'Anonymous';
+                const li = document.createElement('li');
+                li.style.padding = '10px';
+                li.style.borderBottom = '1px solid #eee';
+                li.innerHTML = `
+                    <strong>KES ${bid.amount.toLocaleString()}</strong>
+                    <span style="font-size:0.85em; color:#888;"> by ${bidderName}</span>
+                    <span style="font-size:0.85em; color:#888; float:right;">${date}</span>
+                `;
+                list.appendChild(li);
+            });
+        }
+    } catch (err) {
+        list.innerHTML = '<li style="padding:10px; color:#c0392b;">Failed to load bid history</li>';
+    }
 }
+window.viewHistory = viewHistory;
 
 function closeHistoryModal() {
     document.getElementById('history-modal').classList.add('hidden');
 }
+window.closeHistoryModal = closeHistoryModal;
 
-// 7. ROBUST BIDDING LOGIC (Event Delegation)
+// =============================================
+// BIDDING LOGIC — via API
+// =============================================
+// 📚 CONCEPT: Event Delegation
+// Instead of attaching onclick to every bid button, we listen on the parent
+// container. When any child is clicked, we check if it was a .bid-btn.
+// This works even for buttons added dynamically after page load!
 if (listingsContainer) {
     listingsContainer.addEventListener('click', function (e) {
         const bidBtn = e.target.closest('.bid-btn');
-        if (!bidBtn) return;
+        if (!bidBtn || bidBtn.disabled) return;
+
+        // Check login
+        if (!API.isLoggedIn()) {
+            showToast('Please log in to place a bid 🔑', 'error');
+            openAuthModal();
+            return;
+        }
 
         const card = bidBtn.closest('.item');
         if (!card) return;
 
         const idStr = card.getAttribute('data-id');
-        const priceTag = card.querySelector('.price-line strong') || card.querySelector('strong');
-        const itemName = card.querySelector('h2').innerText;
+        const priceTag = card.querySelector('.price-line strong');
+        const itemName = card.querySelector('h2')?.innerText || 'Item';
 
-        // Get current number
         let currentPrice = parseInt((priceTag?.innerText || '').replace(/[^0-9]/g, ''), 10) || 0;
 
-        // Prepare pending bid
-        pendingBidItem = { id: idStr, card: card, priceTag: priceTag };
+        pendingBidItem = { id: idStr, card, priceTag };
         pendingBidAmount = currentPrice + 500;
 
-        // Show Modal
         modalItemName.innerText = itemName;
         modalBidAmount.innerText = `KES ${pendingBidAmount.toLocaleString()}`;
         bidModal.classList.remove('hidden');
     });
 }
 
-// Modal Actions
+// Confirm Bid — calls the API
 if (confirmBidBtn) {
-    confirmBidBtn.addEventListener('click', function () {
+    confirmBidBtn.addEventListener('click', async function () {
         if (!pendingBidItem) return;
 
-        // Execute Bid
-        let items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-        const itemIndex = items.findIndex(item => String(item.id) === pendingBidItem.id);
+        confirmBidBtn.disabled = true;
+        confirmBidBtn.textContent = 'Placing bid...';
 
-        if (itemIndex !== -1) {
-            items[itemIndex].price = pendingBidAmount;
-            items[itemIndex].bidHistory = items[itemIndex].bidHistory || [];
-            items[itemIndex].bidHistory.push({ amount: pendingBidAmount, timestamp: Date.now() });
-            localStorage.setItem('nairobi_items', JSON.stringify(items));
+        try {
+            // 📚 CONCEPT: POST /api/bids/:itemId
+            // The server validates: is the auction active? Is bid > current price?
+            // Are you bidding on your own item? All these checks happen server-side!
+            await API.apiPlaceBid(pendingBidItem.id, pendingBidAmount);
+
+            // Update the price tag visually for instant feedback
+            if (pendingBidItem.priceTag) {
+                pendingBidItem.priceTag.innerText = `Current Bid: KES ${pendingBidAmount.toLocaleString()} 🕒`;
+                pendingBidItem.priceTag.style.color = '#27ae60';
+                setTimeout(() => pendingBidItem.priceTag.style.color = '', 500);
+            }
+
+            showToast(`Bid of KES ${pendingBidAmount.toLocaleString()} placed! 🎉`, 'success');
+
+            // Update our in-memory item price too
+            const item = window.currentItems.find(i =>
+                String(i._id || i.id) === pendingBidItem.id
+            );
+            if (item) item.price = pendingBidAmount;
+
+            closeModal();
+        } catch (err) {
+            showToast(err.message || 'Failed to place bid', 'error');
+        } finally {
+            confirmBidBtn.disabled = false;
+            confirmBidBtn.textContent = 'Confirm Bid';
         }
-
-        // Update UI
-        if (pendingBidItem.priceTag) {
-            pendingBidItem.priceTag.innerText = `Current Bid: KES ${pendingBidAmount.toLocaleString()}`;
-            // safe flash effect
-            pendingBidItem.priceTag.style.color = '#27ae60';
-            setTimeout(() => pendingBidItem.priceTag.style.color = '', 500);
-        }
-
-        closeModal();
     });
 }
 
@@ -682,16 +708,16 @@ if (cancelBidBtn) {
 }
 
 function closeModal() {
-    bidModal.classList.add('hidden');
+    if (bidModal) bidModal.classList.add('hidden');
     pendingBidItem = null;
     pendingBidAmount = 0;
 }
 
+// =============================================
+// WHATSAPP CONTACT
+// =============================================
 function contactSeller(itemName, location, phoneNumber, price, id) {
-    // Fallback if no number provided
-    const targetNumber = phoneNumber || "254700000000";
-
-    // Format price if available
+    const targetNumber = phoneNumber || '254700000000';
     const priceText = price ? ` listed for KES ${parseInt(price).toLocaleString()}` : '';
     const refText = id ? ` (Ref: #${id})` : '';
 
@@ -699,71 +725,201 @@ function contactSeller(itemName, location, phoneNumber, price, id) {
     const encodedMessage = encodeURIComponent(message);
     window.open(`https://wa.me/${targetNumber}?text=${encodedMessage}`, '_blank');
 }
+window.contactSeller = contactSeller;
 
-// 9. CATEGORY FILTER LOGIC
-window.currentCategory = 'all';
-
+// =============================================
+// CATEGORY FILTER PILLS
+// =============================================
 function filterByCategory(category, btnElement) {
     window.currentCategory = category;
 
-    // Update visual state
     document.querySelectorAll('.cat-pill').forEach(btn => btn.classList.remove('active'));
     btnElement.classList.add('active');
 
-    // Re-run main filter
     filterItems();
 }
 window.filterByCategory = filterByCategory;
 
 // =============================================
-// 10. SELLER DASHBOARD LOGIC
+// DETAIL PAGE — Load single item from API
 // =============================================
+async function loadDetailItem(id) {
+    const loadingMsg = document.getElementById('loading-msg');
+    const errorMsg = document.getElementById('error-msg');
+    const detailContent = document.getElementById('detail-content');
+    const relatedSection = document.getElementById('related-section');
 
-function loginDashboard() {
-    const phoneInput = document.getElementById('dashPhone');
-    if (!phoneInput) return;
+    if (!detailContent) return;
 
-    const phone = phoneInput.value.trim();
-    if (!phone || phone.length < 10) {
-        showToast("Please enter a valid phone number", "error");
+    try {
+        // 📚 CONCEPT: GET /api/items/:id
+        // This fetches a single item AND increments its view count!
+        // The server does: { $inc: { views: 1 } } — a MongoDB atomic operation
+        const item = await API.apiGetItem(id);
+
+        if (!item) {
+            if (loadingMsg) loadingMsg.classList.add('hidden');
+            if (errorMsg) errorMsg.classList.remove('hidden');
+            return;
+        }
+
+        const safeName = String(item.name || '').replace(/'/g, "\\'");
+        const safeLocation = String(item.location || '').replace(/'/g, "\\'");
+        const sellerPhone = item.seller?.phone || '254700000000';
+        const safePhone = String(sellerPhone).replace(/'/g, "\\'");
+        const sellerName = item.seller?.name || 'Seller';
+
+        detailContent.innerHTML = `
+            <div class="detail-image">
+                <img src="${item.image || ''}" alt="${safeName}">
+            </div>
+            <div class="detail-info">
+                <h2>${safeName}</h2>
+                <div class="detail-meta">
+                    <p>📍 ${safeLocation} &nbsp; | &nbsp; Condition: ${item.condition}</p>
+                    <p>Listed by: ${sellerName} (+${safePhone})</p>
+                    ${item.description ? `<p style="margin-top:10px; color:var(--text-muted);">${item.description}</p>` : ''}
+                </div>
+                <div class="detail-price">
+                    KES ${parseInt(item.price || 0, 10).toLocaleString()}
+                </div>
+                <p>${item.tradeIn ? '✅ Open to Trade-in' : '❌ No Trade-ins'}</p>
+                <p style="font-size:0.85rem; color:var(--text-muted);">👁 ${item.views || 0} views</p>
+
+                <div class="action-buttons">
+                    <button class="bid-btn" onclick="openBidModalDetail('${safeName}', '${item.price}', '${id}')" style="background:var(--primary-gradient)">Place a Bid</button>
+                    <button class="whatsapp-btn" onclick="contactSeller('${safeName}', '${safeLocation}', '${safePhone}', '${item.price}', '${id}')">
+                        Chat with Seller on WhatsApp
+                    </button>
+                    <button class="share-btn" onclick="shareItem('${id}')">🔗 Share this Item</button>
+                </div>
+            </div>
+        `;
+
+        if (loadingMsg) loadingMsg.classList.add('hidden');
+        detailContent.classList.remove('hidden');
+
+        // Load related items
+        try {
+            const data = await API.apiGetItems({ limit: 4 });
+            if (data && data.items) {
+                const related = data.items.filter(i => (i._id || i.id) !== id).slice(0, 3);
+                if (related.length > 0) {
+                    renderRelatedItems(related);
+                    if (relatedSection) relatedSection.classList.remove('hidden');
+                }
+            }
+        } catch (e) {
+            // Related items failing is not critical
+        }
+    } catch (err) {
+        if (loadingMsg) loadingMsg.classList.add('hidden');
+        if (errorMsg) errorMsg.classList.remove('hidden');
+    }
+}
+
+function renderRelatedItems(items) {
+    const container = document.getElementById('related-items-container');
+    if (!container) return;
+
+    items.forEach(item => {
+        const itemId = item._id || item.id;
+        const div = document.createElement('div');
+        div.classList.add('item');
+        div.innerHTML = `
+            <div class="image-container">
+                <a href="details.html?id=${itemId}"><img src="${item.image}" alt="${item.name}"></a>
+            </div>
+            <div class="item-details">
+                <a href="details.html?id=${itemId}" style="text-decoration:none; color:inherit;"><h4>${item.name}</h4></a>
+                <p><strong>KES ${parseInt(item.price).toLocaleString()}</strong></p>
+            </div>
+        `;
+        container.appendChild(div);
+    });
+}
+
+// Detail page bid modal
+function openBidModalDetail(name, price, itemId) {
+    if (!API.isLoggedIn()) {
+        showToast('Please log in to place a bid 🔑', 'error');
+        openAuthModal();
         return;
     }
 
-    sessionStorage.setItem('nairobi_seller_phone', phone);
-    loadDashboard(phone);
-}
-window.loginDashboard = loginDashboard;
+    const modal = document.getElementById('bid-modal');
+    if (modal) {
+        const nextBid = parseInt(price) + 500;
+        document.getElementById('modal-item-name').innerText = name;
+        document.getElementById('modal-bid-amount').innerText = 'KES ' + nextBid.toLocaleString();
 
-function loadDashboard(phone) {
+        pendingBidItem = { id: itemId };
+        pendingBidAmount = nextBid;
+        modal.classList.remove('hidden');
+    }
+}
+window.openBidModalDetail = openBidModalDetail;
+
+function shareItem(id) {
+    const url = window.location.href;
+    navigator.clipboard.writeText(url).then(() => {
+        showToast('Link copied to clipboard! 📋', 'success');
+    }).catch(() => {
+        showToast('Failed to copy link', 'error');
+    });
+}
+window.shareItem = shareItem;
+
+// =============================================
+// SELLER DASHBOARD — Now uses JWT auth
+// =============================================
+// 📚 CONCEPT: The old dashboard used phone-number lookup against localStorage.
+// Now we use the JWT token to identify the seller. The server endpoint
+// GET /api/items/my returns only items belonging to the logged-in user.
+
+async function loadDashboard() {
     const loginSection = document.getElementById('dash-login');
     const contentSection = document.getElementById('dash-content');
     if (!loginSection || !contentSection) return;
 
-    // If no phone passed, check sessionStorage
-    if (!phone) {
-        phone = sessionStorage.getItem('nairobi_seller_phone');
-        if (!phone) return; // Stay on login screen
+    // If logged in, skip phone login step entirely
+    if (API.isLoggedIn()) {
+        loginSection.classList.add('hidden');
+        contentSection.classList.remove('hidden');
+
+        try {
+            const items = await API.apiGetMyItems();
+            if (items) {
+                renderDashboardStats(items);
+                renderDashboardItems(items);
+            }
+        } catch (err) {
+            showToast('Failed to load your listings', 'error');
+        }
     }
-
-    const items = JSON.parse(localStorage.getItem('nairobi_items')) || [];
-    const sellerItems = items.filter(item => String(item.phone) === String(phone));
-
-    // Hide login, show content
-    loginSection.classList.add('hidden');
-    contentSection.classList.remove('hidden');
-
-    renderDashboardStats(sellerItems, items);
-    renderDashboardItems(sellerItems);
+    // If not logged in, show the login prompt
 }
 
-function renderDashboardStats(sellerItems, allItems) {
+function loginDashboard() {
+    // 📚 CONCEPT: Instead of phone-based login, we now redirect to the auth modal
+    // The JWT system handles authentication properly
+    if (API.isLoggedIn()) {
+        loadDashboard();
+    } else {
+        showToast('Please sign in to view your dashboard 🔑', 'error');
+        openAuthModal();
+    }
+}
+window.loginDashboard = loginDashboard;
+
+function renderDashboardStats(items) {
     const statsContainer = document.getElementById('dash-stats');
     if (!statsContainer) return;
 
-    const totalListings = sellerItems.length;
-    const totalBids = sellerItems.reduce((sum, item) => sum + (item.bidHistory?.length || 0), 0);
-    const totalValue = sellerItems.reduce((sum, item) => sum + (parseInt(item.price) || 0), 0);
+    const totalListings = items.length;
+    const totalValue = items.reduce((sum, item) => sum + (parseInt(item.price) || 0), 0);
     const avgPrice = totalListings > 0 ? Math.round(totalValue / totalListings) : 0;
+    const totalViews = items.reduce((sum, item) => sum + (item.views || 0), 0);
 
     statsContainer.innerHTML = `
         <div class="stat-card">
@@ -772,9 +928,9 @@ function renderDashboardStats(sellerItems, allItems) {
             <div class="stat-label">Active Listings</div>
         </div>
         <div class="stat-card">
-            <div class="stat-icon">🔨</div>
-            <div class="stat-value">${totalBids}</div>
-            <div class="stat-label">Total Bids</div>
+            <div class="stat-icon">👁</div>
+            <div class="stat-value">${totalViews}</div>
+            <div class="stat-label">Total Views</div>
         </div>
         <div class="stat-card">
             <div class="stat-icon">💰</div>
@@ -794,7 +950,7 @@ function renderDashboardItems(items) {
     const noResults = document.getElementById('dash-no-results');
     if (!container) return;
 
-    // Clear existing items
+    // Clear existing
     container.querySelectorAll('.item').forEach(el => el.remove());
 
     if (items.length === 0) {
@@ -805,18 +961,18 @@ function renderDashboardItems(items) {
     if (noResults) noResults.classList.add('hidden');
 
     items.forEach(item => {
+        const itemId = item._id || item.id;
         const div = document.createElement('div');
         div.classList.add('item');
-        div.setAttribute('data-id', String(item.id));
+        div.setAttribute('data-id', String(itemId));
 
         const safeName = String(item.name || '').replace(/'/g, "\\'");
-        const safeId = String(item.id).replace(/'/g, "\\'");
-        const bidCount = item.bidHistory?.length || 0;
+        const safeId = String(itemId).replace(/'/g, "\\'");
         const tradeInBadge = item.tradeIn ? `<span class="badge">Trade-in</span>` : '';
 
         div.innerHTML = `
             <div style="position: absolute; top: 10px; left: 10px; display: flex; gap: 5px;">
-                <button class="delete-btn" onclick="deleteItem('${safeId}'); loadDashboard();" style="position:static; margin:0;">&times;</button>
+                <button class="delete-btn" onclick="deleteItem('${safeId}')" style="position:static; margin:0;">&times;</button>
                 <button class="edit-btn" onclick="window.location.href='index.html'" style="background:#f39c12; width:25px; height:25px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; padding:0;">✎</button>
             </div>
             ${tradeInBadge}
@@ -833,7 +989,7 @@ function renderDashboardItems(items) {
                     <strong>KES ${parseInt(item.price || 0, 10).toLocaleString()}</strong>
                 </p>
                 <p style="font-size:0.85rem; color:var(--text-muted); margin-top:5px;">
-                    🔨 ${bidCount} bid${bidCount !== 1 ? 's' : ''} received
+                    👁 ${item.views || 0} views
                 </p>
             </div>
         `;
@@ -842,19 +998,19 @@ function renderDashboardItems(items) {
 }
 
 // =============================================
-// 11. AUTH MODAL FUNCTIONS
+// AUTH MODAL FUNCTIONS
 // =============================================
 function updateAuthUI() {
     const authBtn = document.getElementById('auth-nav-btn');
     if (!authBtn) return;
 
-    if (window.NairobiAPI && window.NairobiAPI.isLoggedIn()) {
-        const user = window.NairobiAPI.getCurrentUser();
+    if (API.isLoggedIn()) {
+        const user = API.getCurrentUser();
         authBtn.textContent = `👤 ${user.name.split(' ')[0]}`;
         authBtn.onclick = function (e) {
             e.preventDefault();
             if (confirm(`Logged in as ${user.name} (${user.phone}).\nDo you want to log out?`)) {
-                window.NairobiAPI.apiLogout();
+                API.apiLogout();
             }
         };
     } else {
@@ -925,11 +1081,18 @@ async function handleLogin() {
     }
 
     try {
-        const result = await window.NairobiAPI.apiLogin(phone, password);
+        const result = await API.apiLogin(phone, password);
         if (result) {
             closeAuthModal();
             showToast(`Welcome back, ${result.name}! 👋`, 'success');
             updateAuthUI();
+
+            // Reload current page data
+            if (document.getElementById('dash-login')) {
+                loadDashboard();
+            } else if (!new URLSearchParams(window.location.search).get('id')) {
+                loadItems();
+            }
         }
     } catch (err) {
         showAuthError(err.message || 'Login failed');
@@ -954,11 +1117,17 @@ async function handleRegister() {
     }
 
     try {
-        const result = await window.NairobiAPI.apiRegister(name, phone, password, location);
+        const result = await API.apiRegister(name, phone, password, location);
         if (result) {
             closeAuthModal();
             showToast(`Welcome to Nairobi Auction, ${result.name}! 🎉`, 'success');
             updateAuthUI();
+
+            if (document.getElementById('dash-login')) {
+                loadDashboard();
+            } else if (!new URLSearchParams(window.location.search).get('id')) {
+                loadItems();
+            }
         }
     } catch (err) {
         showAuthError(err.message || 'Registration failed');

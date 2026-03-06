@@ -35,11 +35,14 @@ const userSchema = new mongoose.Schema({
 });
 
 // Hash password before saving
-userSchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
+// 📚 CONCEPT: Mongoose "middleware" — code that runs automatically before certain operations.
+// pre('save') runs before every .save() or .create(). We use it to hash passwords
+// so we never store plain text passwords in the database.
+// In Mongoose 9.x, async middleware doesn't use next() — just return or throw.
+userSchema.pre('save', async function () {
+    if (!this.isModified('password')) return;
     const salt = await bcrypt.genSalt(10);
     this.password = await bcrypt.hash(this.password, salt);
-    next();
 });
 
 // Compare entered password with hashed password

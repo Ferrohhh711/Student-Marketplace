@@ -124,6 +124,10 @@ async function apiDeleteItem(id) {
     });
 }
 
+async function apiGetMyItems() {
+    return await apiRequest('/items/my');
+}
+
 // ---- Bids API ----
 async function apiPlaceBid(itemId, amount) {
     return await apiRequest(`/bids/${itemId}`, {
@@ -172,6 +176,7 @@ window.NairobiAPI = {
     apiCreateItem,
     apiUpdateItem,
     apiDeleteItem,
+    apiGetMyItems,
     // Bids
     apiPlaceBid,
     apiGetBidHistory,

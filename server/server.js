@@ -31,7 +31,8 @@ app.use('/api/favorites', favoriteRoutes);
 app.use(express.static(path.join(__dirname, '..', 'client')));
 
 // Catch-all: serve index.html for any non-API route
-app.get('*', (req, res) => {
+// 📚 Express 5 requires named wildcard params: *path instead of just *
+app.get('*path', (req, res) => {
     res.sendFile(path.join(__dirname, '..', 'client', 'index.html'));
 });
 
