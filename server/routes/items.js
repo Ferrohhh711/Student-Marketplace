@@ -1,6 +1,7 @@
 const express = require('express');
 const Item = require('../models/Item');
 const { protect, optionalAuth } = require('../middleware/auth');
+const { uploadImage, uploadMultipleImages, isConfigured: isCloudinaryConfigured } = require('../utils/cloudinary');
 
 const router = express.Router();
 
@@ -99,9 +100,33 @@ router.get('/:id', optionalAuth, async (req, res) => {
 // POST /api/items — create listing (auth required)
 router.post('/', protect, async (req, res) => {
     try {
-        const { name, description, location, price, category, condition, image, tradeIn } = req.body;
+        const { name, description, location, price, category, condition, image, images, tradeIn } = req.body;
 
         const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000;
+
+        // Handle image uploads
+        let finalImage = image || '';
+        let finalImages = [];
+
+        if (isCloudinaryConfigured()) {
+            // Upload multiple images if provided
+            if (images && images.length > 0) {
+                finalImages = await uploadMultipleImages(images);
+                finalImage = finalImages[0];
+            } else if (image && image.startsWith('data:')) {
+                // Single image upload
+                const uploaded = await uploadImage(image);
+                finalImage = uploaded.url;
+                finalImages = [uploaded.url];
+            }
+        } else {
+            // No Cloudinary — store as-is (base64 or URL)
+            if (images && images.length > 0) {
+                finalImages = images;
+                finalImage = images[0];
+            }
+        }
+
         const item = await Item.create({
             seller: req.user._id,
             name,
@@ -111,7 +136,8 @@ router.post('/', protect, async (req, res) => {
             startingPrice: price,
             category,
             condition,
-            image: image || '',
+            image: finalImage,
+            images: finalImages.length > 0 ? finalImages : (finalImage ? [finalImage] : []),
             tradeIn: tradeIn || false,
             expiresAt: new Date(Date.now() + AUCTION_DURATION_MS)
         });
@@ -139,9 +165,24 @@ router.put('/:id', protect, async (req, res) => {
             return res.status(403).json({ message: 'Not authorized — you can only edit your own listings' });
         }
 
-        const updates = req.body;
-        delete updates.seller; // Can't change seller
+        const updates = { ...req.body };
+        delete updates.seller;
         delete updates._id;
+
+        // Handle image uploads on update
+        if (isCloudinaryConfigured()) {
+            if (updates.images && updates.images.length > 0) {
+                const hasNewImages = updates.images.some(img => img.startsWith('data:'));
+                if (hasNewImages) {
+                    updates.images = await uploadMultipleImages(updates.images);
+                    updates.image = updates.images[0];
+                }
+            } else if (updates.image && updates.image.startsWith('data:')) {
+                const uploaded = await uploadImage(updates.image);
+                updates.image = uploaded.url;
+                updates.images = [uploaded.url];
+            }
+        }
 
         const updated = await Item.findByIdAndUpdate(req.params.id, updates, {
             new: true,

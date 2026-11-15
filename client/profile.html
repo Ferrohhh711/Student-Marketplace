@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profile — Nairobi Auction</title>
+    <meta name="description" content="View seller profile and listings on Nairobi Auction.">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600;700&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <header>
+        <h1>Student Furniture Auction</h1>
+        <p>Trade or Sell your items easily in Nairobi</p>
+        <nav class="main-nav">
+            <a href="index.html" class="nav-link">🏠 Home</a>
+            <a href="dashboard.html" class="nav-link">📊 Dashboard</a>
+            <a href="#" id="auth-nav-btn" class="nav-link" onclick="openAuthModal(); return false;">🔑 Login</a>
+        </nav>
+        <button id="theme-toggle" aria-label="Toggle Dark Mode">🌙</button>
+    </header>
+
+    <main style="max-width:900px; margin:0 auto; padding:20px;">
+        <!-- Loading state -->
+        <div id="profile-loading" style="text-align:center; padding:60px; color:var(--text-muted);">
+            <p>Loading profile...</p>
+        </div>
+
+        <!-- Error state -->
+        <div id="profile-error" class="hidden" style="text-align:center; padding:60px; color:var(--text-muted);">
+            <h3>Profile not found 😕</h3>
+            <p>This user doesn't exist or you need to <a href="#" onclick="openAuthModal(); return false;"
+                    style="color:#667eea;">sign in</a>.</p>
+        </div>
+
+        <!-- Profile content -->
+        <div id="profile-content" class="hidden">
+            <!-- Profile Header -->
+            <div id="profile-header" style="
+                background: var(--primary-gradient, linear-gradient(135deg, #667eea 0%, #764ba2 100%));
+                border-radius: 16px;
+                padding: 30px;
+                color: white;
+                display: flex;
+                align-items: center;
+                gap: 20px;
+                margin-bottom: 30px;
+            ">
+                <div id="profile-avatar" style="
+                    width: 80px; height: 80px;
+                    border-radius: 50%;
+                    background: rgba(255,255,255,0.2);
+                    display: flex; align-items: center; justify-content: center;
+                    font-size: 2.5rem;
+                    flex-shrink: 0;
+                ">👤</div>
+                <div style="flex:1;">
+                    <h2 id="profile-name" style="margin:0 0 4px; font-size:1.5rem;"></h2>
+                    <p id="profile-location" style="margin:0; opacity:0.85; font-size:0.95rem;">📍</p>
+                    <p id="profile-joined" style="margin:4px 0 0; opacity:0.7; font-size:0.85rem;">📅</p>
+                </div>
+                <div id="profile-edit-section" class="hidden">
+                    <button id="edit-profile-btn" onclick="toggleEditProfile()" class="primary-btn" style="
+                        background: rgba(255,255,255,0.2);
+                        border: 1px solid rgba(255,255,255,0.4);
+                        padding: 10px 20px;
+                        border-radius: 10px;
+                        color: white;
+                        cursor: pointer;
+                        font-size: 0.9rem;
+                    ">✏️ Edit Profile</button>
+                </div>
+            </div>
+
+            <!-- Edit Profile Form (hidden by default) -->
+            <div id="edit-profile-form" class="hidden" style="
+                background: var(--bg-card);
+                border-radius: 12px;
+                padding: 20px;
+                margin-bottom: 30px;
+                border: 2px solid var(--border-color);
+            ">
+                <h3 style="margin:0 0 15px;">Update Your Profile</h3>
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Name</label>
+                    <input type="text" id="editProfileName"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:18px;">
+                    <label
+                        style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Location</label>
+                    <input type="text" id="editProfileLocation"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <button onclick="saveProfile()" class="primary-btn"
+                        style="padding:12px 24px; border-radius:10px;">Save Changes</button>
+                    <button onclick="toggleEditProfile()" class="secondary-btn"
+                        style="padding:12px 24px; border-radius:10px;">Cancel</button>
+                </div>
+            </div>
+
+            <!-- Stats -->
+            <div id="profile-stats" style="
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+                gap: 12px;
+                margin-bottom: 30px;
+            "></div>
+
+            <!-- Listings -->
+            <h3 style="margin-bottom:15px;">🏷️ Listings</h3>
+            <div id="profile-listings" class="grid-container"></div>
+            <p id="profile-no-listings" class="hidden"
+                style="text-align:center; padding:30px; color:var(--text-muted);">
+                No listings yet.
+            </p>
+        </div>
+    </main>
+
+    <!-- Auth Modal (same as index.html) -->
+    <div id="auth-modal" class="modal-overlay hidden">
+        <div class="modal-content" style="max-width:420px; text-align:left;">
+            <h3 id="auth-modal-title" style="text-align:center;">🔑 Sign In</h3>
+            <div id="auth-error" class="hidden"
+                style="background:#ffe0e0; color:#c0392b; padding:10px; border-radius:8px; margin-bottom:15px; font-size:0.9rem; text-align:center;">
+            </div>
+            <div id="auth-login-form">
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Phone
+                        Number</label>
+                    <input type="tel" id="authPhone" placeholder="254712345678"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:18px;">
+                    <label
+                        style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Password</label>
+                    <input type="password" id="authPassword" placeholder="Your password"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <button onclick="handleLogin()" class="primary-btn" style="width:100%; border-radius:10px;">Sign
+                    In</button>
+                <p style="text-align:center; margin-top:14px; font-size:0.9rem; color:var(--text-muted);">New here? <a
+                        href="#" onclick="showRegisterForm(); return false;"
+                        style="color:#667eea; font-weight:600;">Create Account</a></p>
+            </div>
+            <div id="auth-register-form" class="hidden">
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Full
+                        Name</label>
+                    <input type="text" id="regName" placeholder="e.g. Felix Robinson"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:12px;">
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Phone
+                        Number</label>
+                    <input type="tel" id="regPhone" placeholder="254712345678"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:12px;">
+                    <label
+                        style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Location</label>
+                    <input type="text" id="regLocation" placeholder="e.g. Westlands, Nairobi"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <div style="margin-bottom:18px;">
+                    <label
+                        style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:4px;">Password</label>
+                    <input type="password" id="regPassword" placeholder="Min 6 characters"
+                        style="width:100%; padding:12px; border:2px solid var(--border-color); border-radius:10px; font-size:1rem; box-sizing:border-box; background:var(--bg-body); color:var(--text-main);">
+                </div>
+                <button onclick="handleRegister()" class="primary-btn"
+                    style="width:100%; border-radius:10px; background:linear-gradient(135deg, #11998e 0%, #38ef7d 100%);">Create
+                    Account</button>
+                <p style="text-align:center; margin-top:14px; font-size:0.9rem; color:var(--text-muted);">Already have
+                    an account? <a href="#" onclick="showLoginForm(); return false;"
+                        style="color:#667eea; font-weight:600;">Sign In</a></p>
+            </div>
+            <button onclick="closeAuthModal()"
+                style="position:absolute; top:10px; right:14px; background:none; border:none; font-size:20px; cursor:pointer; color:var(--text-muted); width:auto; padding:5px; box-shadow:none;">&times;</button>
+        </div>
+    </div>
+
+    <div id="toast-container"></div>
+
+    <footer>
+        <div class="footer-content">
+            <div class="footer-brand">
+                <h3>Student Furniture Auction</h3>
+                <p>The #1 marketplace for student furniture in Nairobi.</p>
+            </div>
+            <div class="footer-links">
+                <a href="index.html">Home</a>
+                <a href="dashboard.html">Seller Dashboard</a>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            <p>&copy; 2026 Nairobi Auction. Built for students, by students.</p>
+        </div>
+    </footer>
+
+    <script src="api.js"></script>
+    <script src="script.js"></script>
+</body>
+
+</html>

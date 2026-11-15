@@ -151,6 +151,22 @@ async function apiGetFavorites() {
     return await apiRequest('/favorites');
 }
 
+// ---- Profile API ----
+async function apiUpdateProfile(data) {
+    return await apiRequest('/auth/profile', {
+        method: 'PUT',
+        body: JSON.stringify(data)
+    });
+}
+
+async function apiGetUserProfile(userId) {
+    return await apiRequest(`/auth/user/${userId}`);
+}
+
+async function apiGetSellerItems(userId) {
+    return await apiRequest(`/items/seller/${userId}`);
+}
+
 // ---- Server health check ----
 async function isServerAvailable() {
     try {
@@ -166,6 +182,7 @@ window.NairobiAPI = {
     // Auth
     isLoggedIn,
     getCurrentUser,
+    setCurrentUser,
     apiRegister,
     apiLogin,
     apiLogout,
@@ -183,6 +200,10 @@ window.NairobiAPI = {
     // Favorites
     apiToggleFavorite,
     apiGetFavorites,
+    // Profile
+    apiUpdateProfile,
+    apiGetUserProfile,
+    apiGetSellerItems,
     // Util
     isServerAvailable
 };

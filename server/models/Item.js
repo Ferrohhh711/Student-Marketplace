@@ -45,6 +45,9 @@ const itemSchema = new mongoose.Schema({
         type: String,
         default: ''
     },
+    images: [{
+        type: String   // Array of Cloudinary URLs for multiple photos
+    }],
     tradeIn: {
         type: Boolean,
         default: false
@@ -73,5 +76,19 @@ itemSchema.index({ name: 'text', description: 'text', location: 'text' });
 itemSchema.pre(/^find/, function () {
     // Could auto-update expired items here in the future
 });
+
+// Ensures JSON output includes the images array and keeps backward compat
+itemSchema.methods.toJSON = function () {
+    const obj = this.toObject();
+    // If images array is empty but image string exists, populate images
+    if ((!obj.images || obj.images.length === 0) && obj.image) {
+        obj.images = [obj.image];
+    }
+    // If image is empty but images has entries, set image to first
+    if (!obj.image && obj.images && obj.images.length > 0) {
+        obj.image = obj.images[0];
+    }
+    return obj;
+};
 
 module.exports = mongoose.model('Item', itemSchema);

@@ -32,6 +32,10 @@ let pendingBidItem = null;     // The item being bid on (set when modal opens)
 let pendingBidAmount = 0;      // The amount to bid
 window.currentItems = [];      // Items currently loaded from API
 window.currentCategory = 'all'; // Active category filter
+let currentPage = 1;           // Pagination: current page
+let totalPages = 1;            // Pagination: total pages from API
+let isSearchActive = false;    // Whether a server-side search is active
+let searchDebounceTimer = null; // Timer for debounced search
 
 // 📚 CONCEPT: We keep items in memory (window.currentItems) after
 // fetching from the API. This avoids re-fetching for every filter/sort.
@@ -55,6 +59,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (detailId) {
         // We're on the details page
         loadDetailItem(detailId);
+    } else if (document.getElementById('profile-content')) {
+        // We're on the profile page
+        const profileUserId = urlParams.get('id');
+        loadProfile(profileUserId);
     } else if (document.getElementById('dash-login')) {
         // We're on the dashboard page
         loadDashboard();
@@ -62,6 +70,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // We're on the main page — load items from API
         loadItems();
         setupImagePreview();
+        setupSearch();
+        setupLoadMore();
     }
 });
 
@@ -153,24 +163,39 @@ setInterval(updateAllCountdowns, 1000);
 // - "await" pauses execution until the server responds
 // - This prevents trying to render items before they're loaded
 // Without async/await, you'd need callbacks or .then() chains
-async function loadItems() {
+async function loadItems(append = false) {
     try {
-        // 📚 This calls GET /api/items on our server
-        // The server queries MongoDB and returns { items: [...], total, page, totalPages }
-        const data = await API.apiGetItems({ limit: 50 });
+        const params = { page: currentPage, limit: 12 };
+
+        // If search is active, include query
+        const searchQuery = document.getElementById('searchInput')?.value.trim() || '';
+        if (searchQuery.length >= 2) {
+            params.search = searchQuery;
+            isSearchActive = true;
+        } else {
+            isSearchActive = false;
+        }
+
+        const data = await API.apiGetItems(params);
 
         if (data && data.items) {
-            window.currentItems = data.items;
+            if (append) {
+                window.currentItems = [...window.currentItems, ...data.items];
+            } else {
+                window.currentItems = data.items;
+            }
+            totalPages = data.totalPages || 1;
         } else {
-            // Server might be offline — that's OK, show empty state
-            window.currentItems = [];
+            if (!append) window.currentItems = [];
+            totalPages = 1;
         }
     } catch (err) {
         console.error('Failed to load items:', err);
-        window.currentItems = [];
+        if (!append) window.currentItems = [];
     }
 
     filterItems();
+    updateLoadMoreButton();
 }
 
 // =============================================
@@ -312,6 +337,7 @@ if (furnitureForm) {
         // Collect form data
         const itemData = {
             name: document.getElementById('itemName').value.trim(),
+            description: document.getElementById('itemDescription')?.value.trim() || '',
             location: document.getElementById('itemLocation').value.trim(),
             price: parseInt(document.getElementById('itemBid').value, 10) || 0,
             category: document.getElementById('itemCategory').value,
@@ -459,6 +485,8 @@ function renderItems(itemsToRender) {
         // So item.seller is now { _id, name, phone, location } instead of just an ID
         const sellerPhone = item.seller?.phone || '254700000000';
         const safePhone = String(sellerPhone).replace(/'/g, "\\'");
+        const sellerName = item.seller?.name || 'Seller';
+        const sellerId = item.seller?._id || '';
 
         const tradeInBadge = item.tradeIn ? `<span class="badge">Trade-in Available</span>` : '';
         const favActive = isFavorite(itemId) ? 'active' : '';
@@ -498,6 +526,8 @@ function renderItems(itemsToRender) {
                 </a>
                 <p class="condition">Condition: ${item.condition || ''}</p>
                 <p class="location">📍 ${safeLocation}</p>
+                ${sellerId ? `<p style="font-size:0.85em; margin:2px 0;"><a href="profile.html?id=${sellerId}" style="color:var(--text-muted); text-decoration:none; font-size:0.85em;">by ${sellerName}</a></p>` : ''}
+                ${item.description ? `<p class="description-snippet" style="font-size:0.85em; color:var(--text-muted); margin:4px 0 8px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">${item.description.substring(0, 100)}${item.description.length > 100 ? '...' : ''}</p>` : ''}
                 <p class="price-line">
                     <strong style="cursor:pointer; border-bottom:1px dashed #ccc;" onclick="viewHistory('${safeId}')" title="View Bid History">
                         Current Bid: KES ${parseInt(item.price || 0, 10).toLocaleString()} 🕒
@@ -556,6 +586,8 @@ function editItem(id) {
 
     document.getElementById('itemBid').value = item.price;
     document.getElementById('itemCondition').value = item.condition;
+    const descField = document.getElementById('itemDescription');
+    if (descField) descField.value = item.description || '';
     if (document.getElementById('itemCategory')) {
         document.getElementById('itemCategory').value = item.category;
     }
@@ -739,6 +771,68 @@ function filterByCategory(category, btnElement) {
     filterItems();
 }
 window.filterByCategory = filterByCategory;
+
+// =============================================
+// DEBOUNCED SEARCH — Calls API for server-side search
+// =============================================
+function setupSearch() {
+    const searchInput = document.getElementById('searchInput');
+    if (!searchInput) return;
+
+    searchInput.addEventListener('input', function () {
+        clearTimeout(searchDebounceTimer);
+        const query = this.value.trim();
+
+        if (query.length >= 2) {
+            // Debounce: wait 400ms after user stops typing
+            searchDebounceTimer = setTimeout(() => {
+                currentPage = 1;
+                loadItems();
+            }, 400);
+        } else if (query.length === 0 && isSearchActive) {
+            // Cleared search — reload all items
+            isSearchActive = false;
+            currentPage = 1;
+            loadItems();
+        } else {
+            // Less than 2 chars — filter client-side on loaded items
+            filterItems();
+        }
+    });
+}
+
+// =============================================
+// LOAD MORE PAGINATION
+// =============================================
+function updateLoadMoreButton() {
+    const container = document.getElementById('load-more-container');
+    const info = document.getElementById('load-more-info');
+    if (!container) return;
+
+    if (currentPage < totalPages) {
+        container.classList.remove('hidden');
+        if (info) info.textContent = `Page ${currentPage} of ${totalPages}`;
+    } else {
+        container.classList.add('hidden');
+    }
+}
+
+function setupLoadMore() {
+    const btn = document.getElementById('load-more-btn');
+    if (!btn) return;
+
+    btn.addEventListener('click', async () => {
+        if (currentPage >= totalPages) return;
+        btn.disabled = true;
+        btn.textContent = 'Loading...';
+
+        currentPage++;
+        await loadItems(true); // append = true
+
+        btn.disabled = false;
+        btn.textContent = 'Load More Items';
+    });
+}
 
 // =============================================
 // DETAIL PAGE — Load single item from API
@@ -1134,3 +1228,153 @@ async function handleRegister() {
     }
 }
 window.handleRegister = handleRegister;
+
+// =============================================
+// PROFILE PAGE — Load and display user profiles
+// =============================================
+async function loadProfile(userId) {
+    const loading = document.getElementById('profile-loading');
+    const error = document.getElementById('profile-error');
+    const content = document.getElementById('profile-content');
+
+    if (!content) return;
+
+    // If no userId specified, show own profile
+    const currentUser = API.getCurrentUser();
+    const isOwnProfile = !userId || (currentUser && userId === currentUser._id);
+    const targetId = userId || currentUser?._id;
+
+    if (!targetId) {
+        if (loading) loading.classList.add('hidden');
+        if (error) error.classList.remove('hidden');
+        return;
+    }
+
+    try {
+        // Load user data
+        let user;
+        if (isOwnProfile && currentUser) {
+            user = currentUser;
+        } else {
+            user = await API.apiGetUserProfile(targetId);
+        }
+
+        if (!user) {
+            if (loading) loading.classList.add('hidden');
+            if (error) error.classList.remove('hidden');
+            return;
+        }
+
+        // Populate header
+        document.getElementById('profile-name').textContent = user.name || 'User';
+        document.getElementById('profile-location').textContent = '📍 ' + (user.location || 'Nairobi');
+        document.getElementById('profile-joined').textContent = '📅 Joined ' + new Date(user.createdAt).toLocaleDateString('en-KE', { month: 'long', year: 'numeric' });
+
+        // Show edit button only for own profile
+        if (isOwnProfile && API.isLoggedIn()) {
+            const editSection = document.getElementById('profile-edit-section');
+            if (editSection) editSection.classList.remove('hidden');
+            document.getElementById('editProfileName').value = user.name || '';
+            document.getElementById('editProfileLocation').value = user.location || '';
+        }
+
+        // Load listings
+        const items = await API.apiGetSellerItems(targetId);
+        const listing = Array.isArray(items) ? items : [];
+
+        // Stats
+        const statsContainer = document.getElementById('profile-stats');
+        if (statsContainer) {
+            const totalListings = listing.length;
+            const totalValue = listing.reduce((s, i) => s + (i.price || 0), 0);
+            const totalViews = listing.reduce((s, i) => s + (i.views || 0), 0);
+
+            statsContainer.innerHTML = `
+                <div class="stat-card">
+                    <div class="stat-icon">📦</div>
+                    <div class="stat-value">${totalListings}</div>
+                    <div class="stat-label">Listings</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">👁</div>
+                    <div class="stat-value">${totalViews}</div>
+                    <div class="stat-label">Views</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">💰</div>
+                    <div class="stat-value">KES ${totalValue.toLocaleString()}</div>
+                    <div class="stat-label">Portfolio</div>
+                </div>
+            `;
+        }
+
+        // Render listings
+        const listingsContainer = document.getElementById('profile-listings');
+        const noListings = document.getElementById('profile-no-listings');
+
+        if (listing.length === 0) {
+            if (noListings) noListings.classList.remove('hidden');
+        } else {
+            listing.forEach(item => {
+                const itemId = item._id || item.id;
+                const div = document.createElement('div');
+                div.classList.add('item');
+                div.innerHTML = `
+                    <div class="image-container">
+                        <a href="details.html?id=${itemId}"><img src="${item.image || ''}" alt="${item.name}"></a>
+                    </div>
+                    <div class="item-details">
+                        <a href="details.html?id=${itemId}" style="text-decoration:none; color:inherit;"><h2>${item.name}</h2></a>
+                        <p class="condition">Condition: ${item.condition || ''}</p>
+                        <p class="location">📍 ${item.location || ''}</p>
+                        <p class="price-line"><strong>KES ${parseInt(item.price || 0).toLocaleString()}</strong></p>
+                    </div>
+                `;
+                listingsContainer.appendChild(div);
+            });
+        }
+
+        if (loading) loading.classList.add('hidden');
+        content.classList.remove('hidden');
+    } catch (err) {
+        console.error('Failed to load profile:', err);
+        if (loading) loading.classList.add('hidden');
+        if (error) error.classList.remove('hidden');
+    }
+}
+
+function toggleEditProfile() {
+    const form = document.getElementById('edit-profile-form');
+    if (form) form.classList.toggle('hidden');
+}
+window.toggleEditProfile = toggleEditProfile;
+
+async function saveProfile() {
+    const name = document.getElementById('editProfileName')?.value.trim();
+    const location = document.getElementById('editProfileLocation')?.value.trim();
+
+    if (!name) {
+        showToast('Name is required', 'error');
+        return;
+    }
+
+    try {
+        const updated = await API.apiUpdateProfile({ name, location });
+        if (updated) {
+            // Update local storage
+            const user = API.getCurrentUser();
+            user.name = updated.name;
+            user.location = updated.location;
+            API.setCurrentUser(user);
+
+            document.getElementById('profile-name').textContent = updated.name;
+            document.getElementById('profile-location').textContent = '📍 ' + (updated.location || 'Nairobi');
+            toggleEditProfile();
+            updateAuthUI();
+            showToast('Profile updated! ✅', 'success');
+        }
+    } catch (err) {
+        showToast(err.message || 'Failed to update profile', 'error');
+    }
+}
+window.saveProfile = saveProfile;

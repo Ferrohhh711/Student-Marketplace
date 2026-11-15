@@ -78,4 +78,42 @@ router.get('/me', protect, async (req, res) => {
     });
 });
 
+// PUT /api/auth/profile — update own profile (auth required)
+router.put('/profile', protect, async (req, res) => {
+    try {
+        const { name, location } = req.body;
+        const updates = {};
+        if (name) updates.name = name.trim();
+        if (location) updates.location = location.trim();
+
+        const user = await User.findByIdAndUpdate(req.user._id, updates, {
+            new: true,
+            runValidators: true
+        });
+
+        res.json({
+            _id: user._id,
+            name: user.name,
+            phone: user.phone,
+            location: user.location,
+            createdAt: user.createdAt
+        });
+    } catch (err) {
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// GET /api/auth/user/:id — public user profile
+router.get('/user/:id', async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id).select('name location createdAt');
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        res.json(user);
+    } catch (err) {
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 module.exports = router;
