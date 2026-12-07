@@ -27,6 +27,8 @@ app.use(helmet({
             connectSrc: ["'self'", ...env.clientOrigins.map(o => o.replace(/^http/, 'ws'))],
             objectSrc: ["'none'"],
             frameAncestors: ["'none'"],
+            // Force https only in production; local development runs on plain http.
+            upgradeInsecureRequests: env.isProd ? [] : null,
         },
     },
     crossOriginResourcePolicy: { policy: 'same-site' },

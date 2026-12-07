@@ -5,14 +5,28 @@ A furniture auction marketplace for students in Nairobi. Students list a desk, b
 ## Run it locally
 
 ```bash
-npm install
+npm install && npm --prefix web install
 cp .env.example .env        # then fill in JWT_SECRET (instructions inside)
-npm run seed                # demo data. Wipes users/items/bids in that database
-npm run dev                 # API on http://localhost:5000, restarts on file changes
-npm test                    # 46 automated tests, each with its own throwaway database
+npm run seed                # demo data. Wipes the whole development database
+npm run dev                 # terminal 1: API on http://localhost:5050
+npm run dev:web             # terminal 2: open http://localhost:5173
+npm test                    # 47 automated tests, each with its own throwaway database
 ```
 
-Demo logins after seeding (password `password123`): seller `0712345678`, buyer `0700111222`.
+For production, `npm run build` builds the app into `web/dist`, and `npm start` serves both
+the app and the API from one port.
+
+> Why port 5050 and not 5000? On Macs, port 5000 is taken by AirPlay Receiver.
+
+Demo logins after seeding (password `password123`):
+
+| Who | Phone | Good for trying |
+|---|---|---|
+| Mary Wanjiku | 0700 111 222 | won an item (deposit to pay), active bids, a chat |
+| Felix Robinson | 0712 345 678 | seller with live listings and an unread message |
+| Brian Otieno | 0711 223 344 | rival bidder |
+| Achieng Atieno | 0722 334 455 | seller |
+| Kevin Mutua | 0733 445 566 | seller and bidder |
 
 In development nothing real is sent: SMS codes are printed in the server terminal, and
 M-Pesa payments are simulated (the "buyer" approves 4 seconds after the prompt).
@@ -56,8 +70,40 @@ server/
     notify.js            save + push a notification
   utils/                 small helpers (what is public about a user, etc.)
   seed.js                demo data for development
+  seed-assets/           demo listing photos (Unsplash license)
 tests/                   automated checks for every rule above
+
+web/                     the frontend (React + TypeScript, built with Vite)
+  src/
+    main.tsx             app start-up: data cache, router, fonts, styles
+    App.tsx              page routes + app-wide live alerts
+    lib/                 the plumbing
+      api.ts             every call to the backend goes through here
+      auth.ts            who's signed in, sign-out, saved items
+      socket.ts          the live connection and its hooks
+      types.ts           shapes of the data the API returns
+      format.ts          KES, countdowns, lot numbers, category colours
+    components/          reusable pieces: item card, countdown, price roll,
+                         photo uploader, SMS code boxes, header, notifications…
+    pages/               Home, Item, Sell, Sign in/up, Me, Messages, Seller
+    styles/
+      tokens.css         every colour, size and curve (light + dark themes)
+      base.css           reset, type, and the drifting background
+      ui.css             buttons, fields, cards, chips, toasts
+      pages.css          page layouts
 ```
+
+## Design: "Jacaranda Night"
+
+Named after the jacaranda trees that turn Nairobi purple every October. The app sits on a
+deep night canvas (or warm paper in light mode), with slow-drifting colour fields and a film-grain texture over them.
+Each furniture category has its own two-colour aura that tints its cards and item pages.
+Electric lime is reserved for anything live: the live indicator, winning bids, "you're leading".
+
+Type pairs Bricolage Grotesque (bold, characterful) with Instrument Serif italics for the
+emotional words. Fonts are bundled with the app, so no third-party font requests are made.
+The interface is mobile-first, with a thumb-reachable tab bar on phones. It respects the device's light/dark
+setting, and turns animation off for people who ask their device to reduce motion.
 
 ## API
 

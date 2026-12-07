@@ -7,7 +7,7 @@ const { validate, objectId } = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
 const { limits } = require('../middleware/security');
 const { maskedName } = require('../utils/format');
-const { toItem } = require('../services/realtime');
+const { toItem, toAll } = require('../services/realtime');
 const { notify } = require('../services/notify');
 
 const { minNextBid, SNIPE_WINDOW_MS } = Item;
@@ -63,6 +63,10 @@ router.post('/', requireAuth, limits.bids, validate({
     toItem(item._id, 'bid', {
         item: summary,
         bid: { _id: bid._id, amount, createdAt: bid.createdAt, bidder: maskedName(req.user.name) },
+    });
+    toAll('activity', {
+        itemId: item._id, name: item.name, category: item.category, amount,
+        bidder: maskedName(req.user.name), at: bid.createdAt, expiresAt: updated.expiresAt,
     });
     const link = `/items/${item._id}`;
     if (item.highestBidder) {

@@ -60,4 +60,10 @@ function toUser(userId, event, data) {
     io?.to(`user:${userId}`).emit(event, data);
 }
 
-module.exports = { initRealtime, toItem, toUser, bus };
+// Public site-wide events (e.g. the homepage "live bids" ticker). Never put private data here.
+function toAll(event, data) {
+    bus.emit(event, { room: '*', data });
+    io?.emit(event, data);
+}
+
+module.exports = { initRealtime, toItem, toUser, toAll, bus };

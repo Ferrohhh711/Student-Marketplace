@@ -5,7 +5,7 @@ const User = require('../models/User');
 const HttpError = require('../utils/httpError');
 const { validate } = require('../middleware/validate');
 const { limits } = require('../middleware/security');
-const { requireAuth, setSessionCookie, clearSessionCookie } = require('../middleware/auth');
+const { requireAuth, optionalAuth, setSessionCookie, clearSessionCookie } = require('../middleware/auth');
 const { sendCode, checkCode } = require('../services/otp');
 
 const router = express.Router();
@@ -93,6 +93,12 @@ router.post('/logout-all', requireAuth, async (req, res) => {
     await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
     clearSessionCookie(res);
     res.status(204).end();
+});
+
+// GET /api/auth/session — who is signed in? Answers { user: null } instead of a 401,
+// so the app can check on every page load without logging errors.
+router.get('/session', optionalAuth, (req, res) => {
+    res.json({ user: req.user ? { ...me(req.user), favorites: req.user.favorites } : null });
 });
 
 router.get('/me', requireAuth, (req, res) => {

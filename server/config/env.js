@@ -6,12 +6,12 @@ const { z } = require('zod');
 
 const schema = z.object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    PORT: z.coerce.number().int().positive().default(5000),
+    PORT: z.coerce.number().int().positive().default(5050),
     MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
     // The JWT secret signs every login session. Short secrets can be brute-forced.
     JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
     // Comma-separated list of web origins allowed to call the API with cookies.
-    CLIENT_ORIGINS: z.string().default('http://localhost:5173,http://localhost:5000'),
+    CLIENT_ORIGINS: z.string().default('http://localhost:5173,http://localhost:5050'),
     // Number of proxies in front of the app (e.g. 1 on Render/Railway). Needed so
     // rate limiting sees the real visitor IP instead of the proxy's.
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),

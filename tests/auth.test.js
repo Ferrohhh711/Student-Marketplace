@@ -122,3 +122,11 @@ test('forgot password: reset with SMS code, old sessions revoked, unknown number
     await agent.get('/api/auth/me').expect(401);
     await request(app).post('/api/auth/login').send({ phone: local, password: 'brandnew123' }).expect(200);
 });
+
+test('session endpoint reports signed-out without an error status', async () => {
+    const anon = await request(app).get('/api/auth/session').expect(200);
+    assert.equal(anon.body.user, null);
+    const { agent, user } = await signUp();
+    const res = await agent.get('/api/auth/session').expect(200);
+    assert.equal(res.body.user._id, user._id);
+});

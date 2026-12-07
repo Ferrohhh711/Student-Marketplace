@@ -7,7 +7,9 @@
     "start": "node server/server.js",
     "dev": "node --watch server/server.js",
     "seed": "node server/seed.js",
-    "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\""
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
+    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix web run build"
   },
   "keywords": [
     "auction",
