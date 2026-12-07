@@ -11,6 +11,7 @@ const request = require('supertest');
 const sharp = require('sharp');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../server/app');
+const { outbox } = require('../server/services/sms');
 
 let mongo;
 before(async () => {
@@ -25,11 +26,20 @@ beforeEach(async () => {
     await Promise.all(Object.values(mongoose.connection.collections).map(c => c.deleteMany({})));
 });
 
+// The 6-digit code from the most recent SMS sent to a phone (254… format).
+function lastCode(phone) {
+    const msg = [...outbox].reverse().find(m => m.phone === phone);
+    return msg?.message.match(/\b(\d{6})\b/)?.[1];
+}
+
+const toIntl = p => p.replace(/\s/g, '').replace(/^0/, '254');
+
 let phoneCounter = 10000000;
 async function signUp(overrides = {}) {
     const agent = request.agent(app); // an agent keeps cookies between requests, like a browser
     const body = { name: 'Test User', phone: `07${++phoneCounter}`, password: 'password123', location: 'Juja', ...overrides };
-    const res = await agent.post('/api/auth/register').send(body).expect(201);
+    await agent.post('/api/auth/send-code').send({ phone: body.phone, purpose: 'register' }).expect(202);
+    const res = await agent.post('/api/auth/register').send({ ...body, code: lastCode(toIntl(body.phone)) }).expect(201);
     return { agent, user: res.body, password: body.password };
 }
 
@@ -44,4 +54,4 @@ async function createItem(agent, overrides = {}) {
     return res.body;
 }
 
-module.exports = { app, request, signUp, createItem, pngBuffer };
+module.exports = { app, request, signUp, createItem, pngBuffer, lastCode, outbox };

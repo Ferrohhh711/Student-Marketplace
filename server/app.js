@@ -24,7 +24,7 @@ app.use(helmet({
             imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com'],
             styleSrc: ["'self'", 'https://fonts.googleapis.com'],
             fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-            connectSrc: ["'self'"],
+            connectSrc: ["'self'", ...env.clientOrigins.map(o => o.replace(/^http/, 'ws'))],
             objectSrc: ["'none'"],
             frameAncestors: ["'none'"],
         },
@@ -46,7 +46,11 @@ app.use('/api/users', require('./routes/users'));
 app.use('/api/uploads', require('./routes/uploads'));
 app.use('/api/items/:itemId/bids', require('./routes/bids'));
 app.use('/api/items', require('./routes/items'));
+app.use('/api/bids', require('./routes/myBids'));
 app.use('/api/favorites', require('./routes/favorites'));
+app.use('/api/conversations', require('./routes/messages'));
+app.use('/api/notifications', require('./routes/notifications'));
+app.use('/api/payments', require('./routes/payments'));
 app.use('/api', notFound);
 
 // Locally stored photos (development only — production uses Cloudinary).

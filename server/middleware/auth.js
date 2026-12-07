@@ -34,7 +34,10 @@ function clearSessionCookie(res) {
 }
 
 async function userFromRequest(req) {
-    const token = req.cookies?.[COOKIE];
+    return userFromToken(req.cookies?.[COOKIE]);
+}
+
+async function userFromToken(token) {
     if (!token) return null;
     try {
         const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
@@ -57,4 +60,4 @@ async function optionalAuth(req, res, next) {
     next();
 }
 
-module.exports = { requireAuth, optionalAuth, setSessionCookie, clearSessionCookie, COOKIE };
+module.exports = { requireAuth, optionalAuth, setSessionCookie, clearSessionCookie, userFromToken, COOKIE };

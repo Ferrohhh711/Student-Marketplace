@@ -7,8 +7,10 @@ const { validate, objectId } = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
 const { limits } = require('../middleware/security');
 const { maskedName } = require('../utils/format');
+const { toItem } = require('../services/realtime');
+const { notify } = require('../services/notify');
 
-const { minNextBid } = Item;
+const { minNextBid, SNIPE_WINDOW_MS } = Item;
 const router = express.Router({ mergeParams: true });
 const itemParams = z.object({ itemId: objectId });
 
@@ -37,18 +39,40 @@ router.post('/', requireAuth, limits.bids, validate({
     const min = minNextBid(item);
     if (amount < min) throw new HttpError(400, `Bid at least KES ${min.toLocaleString()}`, { minNextBid: min });
 
+    const now = Date.now();
     const updated = await Item.findOneAndUpdate(
-        { _id: item._id, status: 'active', expiresAt: { $gt: new Date() }, price: item.price, bidCount: item.bidCount },
-        { $set: { price: amount, highestBidder: me }, $inc: { bidCount: 1 } },
+        { _id: item._id, status: 'active', expiresAt: { $gt: new Date(now) }, price: item.price, bidCount: item.bidCount },
+        {
+            $set: { price: amount, highestBidder: me },
+            $inc: { bidCount: 1 },
+            // Anti-sniping: $max only ever moves the end time later, never earlier.
+            $max: { expiresAt: new Date(now + SNIPE_WINDOW_MS) },
+        },
         { returnDocument: 'after' }
     );
     if (!updated) throw new HttpError(409, 'Someone just outbid you. Refresh to see the new price', { minNextBid: null });
 
     const bid = await Bid.create({ item: item._id, bidder: me, amount });
-    res.status(201).json({
-        bid: { _id: bid._id, amount, createdAt: bid.createdAt },
-        item: { _id: updated._id, price: updated.price, bidCount: updated.bidCount, minNextBid: minNextBid(updated), expiresAt: updated.expiresAt },
+    const summary = {
+        _id: updated._id, price: updated.price, bidCount: updated.bidCount,
+        minNextBid: minNextBid(updated), expiresAt: updated.expiresAt,
+        extended: updated.expiresAt.getTime() > item.expiresAt.getTime(),
+    };
+
+    // Push the new price to everyone watching this item, right now.
+    toItem(item._id, 'bid', {
+        item: summary,
+        bid: { _id: bid._id, amount, createdAt: bid.createdAt, bidder: maskedName(req.user.name) },
     });
+    const link = `/items/${item._id}`;
+    if (item.highestBidder) {
+        notify(item.highestBidder, { type: 'outbid', item: item._id, link,
+            text: `You've been outbid on ${item.name}. New price: KES ${amount.toLocaleString()}` }).catch(() => {});
+    }
+    notify(item.seller, { type: 'new-bid', item: item._id, link,
+        text: `New bid of KES ${amount.toLocaleString()} on ${item.name}` }).catch(() => {});
+
+    res.status(201).json({ bid: { _id: bid._id, amount, createdAt: bid.createdAt }, item: summary });
 });
 
 // GET /api/items/:itemId/bids — bid history, with bidder names masked ("Brian K.")

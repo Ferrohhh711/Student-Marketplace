@@ -3,6 +3,15 @@ const mongoose = require('mongoose');
 const CATEGORIES = ['Seating', 'Tables', 'Storage', 'Sleeping', 'Electronics', 'Other'];
 const CONDITIONS = ['Used - Fair', 'Used - Good', 'Used - Like New', 'Brand New'];
 const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000;
+// Anti-sniping: a bid in the final 2 minutes pushes the end time out to 2 minutes from now,
+// so nobody can win by bidding in the last second when others can't react.
+const SNIPE_WINDOW_MS = 2 * 60 * 1000;
+const DEPOSIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Deposit = 10% of the winning price, between KES 100 and KES 2,000.
+function depositFor(price) {
+    return Math.min(2000, Math.max(100, Math.round(price * 0.1)));
+}
 
 const itemSchema = new mongoose.Schema({
     seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -26,6 +35,10 @@ const itemSchema = new mongoose.Schema({
     status: { type: String, enum: ['active', 'sold', 'expired'], default: 'active' },
     winner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     closedAt: { type: Date, default: null },
+    // After winning, the buyer pays a small M-Pesa deposit to confirm they'll collect.
+    depositAmount: { type: Number, default: 0 },
+    depositDueAt: { type: Date, default: null },
+    depositPaid: { type: Boolean, default: false },
     views: { type: Number, default: 0 },
 }, { timestamps: true });
 
@@ -60,3 +73,6 @@ module.exports.CATEGORIES = CATEGORIES;
 module.exports.CONDITIONS = CONDITIONS;
 module.exports.AUCTION_DURATION_MS = AUCTION_DURATION_MS;
 module.exports.minNextBid = minNextBid;
+module.exports.SNIPE_WINDOW_MS = SNIPE_WINDOW_MS;
+module.exports.DEPOSIT_WINDOW_MS = DEPOSIT_WINDOW_MS;
+module.exports.depositFor = depositFor;

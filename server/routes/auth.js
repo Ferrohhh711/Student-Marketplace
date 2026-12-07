@@ -6,6 +6,7 @@ const HttpError = require('../utils/httpError');
 const { validate } = require('../middleware/validate');
 const { limits } = require('../middleware/security');
 const { requireAuth, setSessionCookie, clearSessionCookie } = require('../middleware/auth');
+const { sendCode, checkCode } = require('../services/otp');
 
 const router = express.Router();
 
@@ -19,6 +20,7 @@ const phone = z.string().trim()
 const password = z.string().min(8, 'Password must be at least 8 characters').max(72, 'Password is too long');
 const name = z.string().trim().min(2, 'Name is too short').max(80);
 const location = z.string().trim().max(80);
+const code = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from the SMS');
 
 // Fake hash used when a phone number isn't registered, so a failed login
 // takes the same time either way and attackers can't probe which numbers exist.
@@ -28,14 +30,44 @@ function me(user) {
     return { _id: user._id, name: user.name, phone: user.phone, location: user.location, createdAt: user.createdAt };
 }
 
-router.post('/register', limits.auth,
-    validate({ body: z.object({ name, phone, password, location: location.optional().default('') }) }),
+// Step 1 of sign-up / password reset: text a code to the phone.
+router.post('/send-code', limits.auth,
+    validate({ body: z.object({ phone, purpose: z.enum(['register', 'reset']) }) }),
     async (req, res) => {
-        const { name, phone, password, location } = req.valid.body;
+        const { phone, purpose } = req.valid.body;
+        const exists = await User.exists({ phone });
+        if (purpose === 'register' && exists) throw new HttpError(409, 'An account with this phone number already exists');
+        // For resets we answer the same way whether or not the number has an account,
+        // so this endpoint can't be used to discover who is registered.
+        if (purpose === 'register' || exists) await sendCode(phone, purpose);
+        res.status(202).json({ message: 'If the number is valid, a code is on its way' });
+    });
+
+// Step 2 of sign-up: create the account with the code that was texted.
+router.post('/register', limits.auth,
+    validate({ body: z.object({ name, phone, password, code, location: location.optional().default('') }) }),
+    async (req, res) => {
+        const { name, phone, password, code, location } = req.valid.body;
         if (await User.exists({ phone })) throw new HttpError(409, 'An account with this phone number already exists');
+        await checkCode(phone, 'register', code);
         const user = await User.create({ name, phone, password, location });
         setSessionCookie(res, user);
         res.status(201).json(me(user));
+    });
+
+// Forgot password: set a new one with a texted code. Signs out every other device.
+router.post('/reset-password', limits.auth,
+    validate({ body: z.object({ phone, code, newPassword: password }) }),
+    async (req, res) => {
+        const { phone, code, newPassword } = req.valid.body;
+        await checkCode(phone, 'reset', code);
+        const user = await User.findOne({ phone }).select('+tokenVersion');
+        if (!user) throw new HttpError(400, 'That code is wrong or has expired');
+        user.password = newPassword;
+        user.tokenVersion += 1;
+        await user.save();
+        setSessionCookie(res, user);
+        res.json(me(user));
     });
 
 router.post('/login', limits.auth,

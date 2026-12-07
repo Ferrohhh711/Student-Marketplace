@@ -18,6 +18,24 @@ const schema = z.object({
     CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
     CLOUDINARY_API_KEY: z.string().optional().default(''),
     CLOUDINARY_API_SECRET: z.string().optional().default(''),
+
+    // SMS for phone verification codes. `console` prints codes to the terminal (development only).
+    SMS_PROVIDER: z.enum(['console', 'africastalking']).default('console'),
+    AT_USERNAME: z.string().optional().default(''),   // 'sandbox' while testing
+    AT_API_KEY: z.string().optional().default(''),
+    AT_SENDER_ID: z.string().optional().default(''),  // optional branded sender name
+
+    // M-Pesa (Safaricom Daraja). `mock` simulates payments locally.
+    MPESA_PROVIDER: z.enum(['mock', 'daraja']).default('mock'),
+    MPESA_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
+    MPESA_CONSUMER_KEY: z.string().optional().default(''),
+    MPESA_CONSUMER_SECRET: z.string().optional().default(''),
+    MPESA_SHORTCODE: z.string().optional().default(''),
+    MPESA_PASSKEY: z.string().optional().default(''),
+    // Public https address Safaricom calls back when a payment completes, e.g. https://nairobiauction.co.ke
+    PUBLIC_URL: z.string().optional().default(''),
+    // Random secret embedded in the callback URL so only Safaricom (who we gave it to) can hit it.
+    MPESA_CALLBACK_SECRET: z.string().optional().default(''),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -31,6 +49,18 @@ const env = parsed.data;
 env.isProd = env.NODE_ENV === 'production';
 env.isTest = env.NODE_ENV === 'test';
 env.clientOrigins = env.CLIENT_ORIGINS.split(',').map(s => s.trim()).filter(Boolean);
+// Fail fast if production is missing real SMS / payment configuration.
+if (env.isProd) {
+    const problems = [];
+    if (env.SMS_PROVIDER !== 'africastalking' || !env.AT_USERNAME || !env.AT_API_KEY) problems.push('Africa\'s Talking SMS is not configured');
+    if (env.MPESA_PROVIDER !== 'daraja') problems.push('MPESA_PROVIDER must be daraja');
+    if (problems.length) { console.error('Production config errors:\n  - ' + problems.join('\n  - ')); process.exit(1); }
+}
+if (env.MPESA_PROVIDER === 'daraja') {
+    const missing = ['MPESA_CONSUMER_KEY', 'MPESA_CONSUMER_SECRET', 'MPESA_SHORTCODE', 'MPESA_PASSKEY', 'PUBLIC_URL', 'MPESA_CALLBACK_SECRET'].filter(k => !env[k]);
+    if (missing.length) { console.error('M-Pesa is enabled but missing: ' + missing.join(', ')); process.exit(1); }
+    if (env.MPESA_CALLBACK_SECRET.length < 24) { console.error('MPESA_CALLBACK_SECRET must be at least 24 characters'); process.exit(1); }
+}
 env.cloudinaryEnabled = Boolean(env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET);
 
 module.exports = env;

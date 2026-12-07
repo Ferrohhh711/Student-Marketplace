@@ -1,10 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { app, request, signUp } = require('./helpers');
+const { app, request, signUp, lastCode } = require('./helpers');
+const Otp = require('../server/models/Otp');
 
 test('register normalises 07… numbers and sets an httpOnly session cookie', async () => {
+    await request(app).post('/api/auth/send-code').send({ phone: '0712 000 111', purpose: 'register' }).expect(202);
     const res = await request(app).post('/api/auth/register')
-        .send({ name: 'Amina', phone: '0712 000 111', password: 'password123' }).expect(201);
+        .send({ name: 'Amina', phone: '0712 000 111', password: 'password123', code: lastCode('254712000111') }).expect(201);
     assert.equal(res.body.phone, '254712000111');
     assert.equal(res.body.password, undefined);
     assert.equal(res.body.token, undefined, 'token must not be exposed to JavaScript');
@@ -72,4 +74,51 @@ test('security headers are set', async () => {
     assert.ok(res.headers['content-security-policy']);
     assert.equal(res.headers['x-powered-by'], undefined);
     assert.equal(res.headers['x-content-type-options'], 'nosniff');
+});
+
+test('register requires a valid SMS code', async () => {
+    const body = { name: 'Juma', phone: '0712000222', password: 'password123' };
+    await request(app).post('/api/auth/register').send({ ...body, code: '123456' }).expect(400);
+    await request(app).post('/api/auth/send-code').send({ phone: body.phone, purpose: 'register' }).expect(202);
+    const code = lastCode('254712000222');
+    const wrong = code === '000000' ? '000001' : '000000';
+    await request(app).post('/api/auth/register').send({ ...body, code: wrong }).expect(400);
+    await request(app).post('/api/auth/register').send({ ...body, code }).expect(201);
+    // single use
+    await request(app).post('/api/auth/register').send({ ...body, phone: '0712000222', code }).expect(409);
+});
+
+test('codes die after 5 wrong guesses and are stored hashed', async () => {
+    const phone = '0712000333';
+    await request(app).post('/api/auth/send-code').send({ phone, purpose: 'register' }).expect(202);
+    const code = lastCode('254712000333');
+    const stored = await Otp.findOne({ phone: '254712000333' });
+    assert.notEqual(stored.codeHash, code);
+    assert.doesNotMatch(JSON.stringify(stored), new RegExp(`"${code}"`));
+    const wrong = code === '999999' ? '999998' : '999999';
+    for (let i = 0; i < 5; i++) {
+        await request(app).post('/api/auth/register').send({ name: 'X Y', phone, password: 'password123', code: wrong }).expect(400);
+    }
+    await request(app).post('/api/auth/register').send({ name: 'X Y', phone, password: 'password123', code }).expect(400);
+});
+
+test('SMS sending is throttled per number', async () => {
+    const phone = '0712000444';
+    await request(app).post('/api/auth/send-code').send({ phone, purpose: 'register' }).expect(202);
+    await request(app).post('/api/auth/send-code').send({ phone, purpose: 'register' }).expect(429);
+});
+
+test('forgot password: reset with SMS code, old sessions revoked, unknown numbers look identical', async () => {
+    const { agent, user } = await signUp();
+    const local = '0' + user.phone.slice(3);
+    // Pretend the sign-up code was sent 2 minutes ago, past the one-per-minute SMS throttle.
+    await Otp.collection.updateMany({}, { $set: { createdAt: new Date(Date.now() - 120_000) } });
+    const a = await request(app).post('/api/auth/send-code').send({ phone: local, purpose: 'reset' }).expect(202);
+    const b = await request(app).post('/api/auth/send-code').send({ phone: '0799000111', purpose: 'reset' }).expect(202);
+    assert.deepEqual(a.body, b.body);
+    assert.equal(lastCode('254799000111'), undefined, 'no SMS for unregistered numbers');
+
+    await request(app).post('/api/auth/reset-password').send({ phone: local, code: lastCode(user.phone), newPassword: 'brandnew123' }).expect(200);
+    await agent.get('/api/auth/me').expect(401);
+    await request(app).post('/api/auth/login').send({ phone: local, password: 'brandnew123' }).expect(200);
 });
