@@ -92,7 +92,7 @@ test('auction closer marks sold with winner, or expired with no bids', async () 
 
     await Item.updateMany({}, { expiresAt: new Date(Date.now() - 1000) });
     const result = await closeDueAuctions();
-    assert.deepEqual(result, { sold: 1, expired: 1 });
+    assert.deepEqual(result, { sold: 1, expired: 1, lapsed: 0 });
 
     const sold = await Item.findById(item._id);
     assert.equal(sold.status, 'sold');

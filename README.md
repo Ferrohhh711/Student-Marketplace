@@ -10,7 +10,7 @@ cp .env.example .env        # then fill in JWT_SECRET (instructions inside)
 npm run seed                # demo data. Wipes the whole development database
 npm run dev                 # terminal 1: API on http://localhost:5050
 npm run dev:web             # terminal 2: open http://localhost:5173
-npm test                    # 47 automated tests, each with its own throwaway database
+npm test                    # 57 automated tests, each with its own throwaway database
 ```
 
 For production, `npm run build` builds the app into `web/dist`, and `npm start` serves both
@@ -22,14 +22,14 @@ Demo logins after seeding (password `password123`):
 
 | Who | Phone | Good for trying |
 |---|---|---|
-| Mary Wanjiku | 0700 111 222 | won an item (deposit to pay), active bids, a chat |
+| Mary Wanjiku | 0700 111 222 | won an item (confirm you'll collect), active bids, a chat |
 | Felix Robinson | 0712 345 678 | seller with live listings and an unread message |
 | Brian Otieno | 0711 223 344 | rival bidder |
 | Achieng Atieno | 0722 334 455 | seller |
 | Kevin Mutua | 0733 445 566 | seller and bidder |
 
 In development nothing real is sent: SMS codes are printed in the server terminal, and
-M-Pesa payments are simulated (the "buyer" approves 4 seconds after the prompt).
+M-Pesa payments (only used when `COMMITMENT_MODE=fee`) are simulated: the "buyer" approves 4 seconds after the prompt.
 
 ## How the code is organised
 
@@ -54,7 +54,7 @@ server/
     myBids.js            items I've bid on and whether I'm winning
     messages.js          buyer ↔ seller chat
     notifications.js     in-app alerts
-    payments.js          M-Pesa deposits + Safaricom callback
+    payments.js          M-Pesa commitment fees + Safaricom callback (fee mode)
   middleware/            Code that runs before routes
     auth.js              session cookies: who is this request from?
     validate.js          rejects badly-shaped input before it reaches a route
@@ -62,7 +62,8 @@ server/
     errors.js            turns any error into a safe JSON reply
   services/
     images.js            photo checks, metadata stripping, storage
-    auctionCloser.js     ends auctions on time, records winners, starts deposit clock
+    auctionCloser.js     ends auctions on time, records winners, starts the 24h commit clock
+    handover.js          after the auction: commit, strikes, second-chance offers
     otp.js               SMS verification codes
     sms.js               Africa's Talking SMS (or terminal output in dev)
     mpesa.js             Safaricom Daraja STK Push (or simulation in dev)
@@ -70,6 +71,7 @@ server/
     notify.js            save + push a notification
   utils/                 small helpers (what is public about a user, etc.)
   seed.js                demo data for development
+  backup.js              copy a database to ~/Mnada-backups
   seed-assets/           demo listing photos (Unsplash license)
 tests/                   automated checks for every rule above
 
@@ -134,7 +136,13 @@ setting, and turns animation off for people who ask their device to reduce motio
 | POST | `/api/conversations/:id/read` | participants | mark thread read |
 | GET | `/api/notifications` | signed in | latest alerts + unread count |
 | POST | `/api/notifications/read-all` | signed in | mark all read |
-| POST | `/api/payments/deposit` | auction winner | start M-Pesa deposit (PIN prompt on phone) |
+| POST | `/api/items/:id/commit` | winner | "I'll collect it" (confirm mode) |
+| POST | `/api/items/:id/decline` | winner | back out (a strike, unless it was a second-chance offer) |
+| POST | `/api/items/:id/collected` | seller | buyer picked it up, deal done |
+| POST | `/api/items/:id/no-show` | seller | confirmed buyer never came (strike + runner-up) |
+| GET | `/api/config` | anyone | which commitment mode is on |
+| GET | `/api/auth/session` | anyone | who is signed in (`user: null` if nobody) |
+| POST | `/api/payments/commitment` | winner | pay the commitment fee by M-Pesa (fee mode) |
 | GET | `/api/payments/:id` | owner | payment status |
 | POST | `/api/payments/mpesa/callback/:secret` | Safaricom | payment result |
 
@@ -151,7 +159,13 @@ and `payment` to the signed-in user's own devices.
 - **Anti-sniping:** a bid in the last 2 minutes pushes the end time to 2 minutes from that bid.
 - Once someone has bid, the seller can only edit the description, location and trade-in flag, and can't delete the listing.
 - When time runs out the item becomes **sold** (the highest bidder wins and can see the seller's phone) or **expired** (no bids).
-- The winner has 24 hours to pay an M-Pesa **deposit** of 10% of the price (min KES 100, max KES 2,000) to secure the item.
+- The winner has **24 hours to confirm** they'll collect it. Confirming unlocks the seller's number for arranging pickup.
+  The buyer pays the seller in person on collection, after checking the item. Mnada never holds anyone's money.
+- **Strikes:** not confirming in time, backing out, or a seller-reported no-show = 1 strike. **2 strikes in 6 months pause bidding.**
+- **Second chance:** when a winner falls through, the next highest bidder is offered the item at their own best bid.
+  Declining a second-chance offer is never penalised. If nobody is left, the item ends unsold.
+- **Fee mode** (`COMMITMENT_MODE=fee`, for later): confirming means paying Mnada a small non-refundable
+  commitment fee by M-Pesa (KES 50 under KES 5,000, otherwise KES 100). Needs a registered business with a Till/Paybill.
 
 ## Security, in plain terms
 
@@ -172,3 +186,16 @@ and `payment` to the signed-in user's own devices.
 | Forged "payment succeeded" messages | Secret callback URL, only payments we started, exact amount match, and a direct confirmation query to Safaricom before marking anything paid. Replays are ignored. |
 | Reading other people's chats or payments | Every lookup is scoped to its participants. Others get a 404 that looks like "doesn't exist". |
 | Vulnerable dependencies | `npm audit` is clean. Run it before each release. |
+
+## Going live (free tier)
+
+| Piece | Service | Notes |
+|---|---|---|
+| App + API + live bidding | Render free web service | Set up from `render.yaml`. Sleeps after 15 min idle (~1 min to wake). |
+| Database | MongoDB Atlas M0 (free) | No automatic backups: run `npm run backup` regularly |
+| Photos | Cloudinary free | Required in production; server disks on free hosting are wiped on restart |
+| SMS codes | Africa's Talking | Prepaid credit; sandbox for testing |
+| Domain | mnada.ke | Points at Render |
+
+Secrets (database password, API keys) are typed into Render's dashboard and never committed.
+The server refuses to start in production if SMS or Cloudinary is missing.

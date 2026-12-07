@@ -1,3 +1,5 @@
+// These tests run with commitment fees switched on (option B).
+process.env.COMMITMENT_MODE = 'fee';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { request, app, signUp, createItem } = require('./helpers');
@@ -18,14 +20,14 @@ async function wonItem() {
     return { seller, buyer, user, item };
 }
 
-test('winner pays deposit; callback marks it paid exactly once', async () => {
+test('winner pays the commitment fee; callback commits exactly once', async () => {
     const { buyer, item } = await wonItem();
-    const start = await buyer.post('/api/payments/deposit').send({ itemId: item._id }).expect(202);
-    assert.equal(start.body.amount, 500);
+    const start = await buyer.post('/api/payments/commitment').send({ itemId: item._id }).expect(202);
+    assert.equal(start.body.amount, 100); // flat fee for items KES 5,000 and up
     assert.equal(start.body.status, 'pending');
 
     // Asking again straight away doesn't spam the phone with prompts.
-    await buyer.post('/api/payments/deposit').send({ itemId: item._id }).expect(409);
+    await buyer.post('/api/payments/commitment').send({ itemId: item._id }).expect(409);
 
     const payment = await Payment.findById(start.body._id);
     const body = mockCallbackBody(payment.checkoutRequestId);
@@ -35,13 +37,13 @@ test('winner pays deposit; callback marks it paid exactly once', async () => {
     const status = (await buyer.get(`/api/payments/${payment._id}`).expect(200)).body;
     assert.equal(status.status, 'paid');
     assert.ok(status.mpesaReceipt);
-    assert.equal((await Item.findById(item._id)).depositPaid, true);
-    await buyer.post('/api/payments/deposit').send({ itemId: item._id }).expect(409);
+    assert.ok((await Item.findById(item._id)).committedAt);
+    await buyer.post('/api/payments/commitment').send({ itemId: item._id }).expect(409);
 });
 
 test('callback with wrong secret, wrong amount, or cancellation never marks paid', async () => {
     const { buyer, item } = await wonItem();
-    const start = await buyer.post('/api/payments/deposit').send({ itemId: item._id }).expect(202);
+    const start = await buyer.post('/api/payments/commitment').send({ itemId: item._id }).expect(202);
     const payment = await Payment.findById(start.body._id);
 
     await request(app).post('/api/payments/mpesa/callback/guess').send(mockCallbackBody(payment.checkoutRequestId)).expect(200);
@@ -49,12 +51,12 @@ test('callback with wrong secret, wrong amount, or cancellation never marks paid
 
     await request(app).post(CALLBACK).send(mockCallbackBody(payment.checkoutRequestId, { amount: 1 })).expect(200);
     assert.equal((await Payment.findById(payment._id)).status, 'failed');
-    assert.equal((await Item.findById(item._id)).depositPaid, false);
+    assert.equal((await Item.findById(item._id)).committedAt, null);
 });
 
 test('cancelled payment is recorded as failed', async () => {
     const { buyer, item } = await wonItem();
-    const start = await buyer.post('/api/payments/deposit').send({ itemId: item._id }).expect(202);
+    const start = await buyer.post('/api/payments/commitment').send({ itemId: item._id }).expect(202);
     const payment = await Payment.findById(start.body._id);
     await request(app).post(CALLBACK).send(mockCallbackBody(payment.checkoutRequestId, { resultCode: 1032 })).expect(200);
     const p = await Payment.findById(payment._id);
@@ -64,16 +66,21 @@ test('cancelled payment is recorded as failed', async () => {
 
 test('only the winner can pay, and only for sold items', async () => {
     const { seller, item } = await wonItem();
-    await seller.post('/api/payments/deposit').send({ itemId: item._id }).expect(403);
+    await seller.post('/api/payments/commitment').send({ itemId: item._id }).expect(403);
     const { agent: stranger } = await signUp();
-    await stranger.post('/api/payments/deposit').send({ itemId: item._id }).expect(403);
+    await stranger.post('/api/payments/commitment').send({ itemId: item._id }).expect(403);
     const live = await createItem(seller);
-    await stranger.post('/api/payments/deposit').send({ itemId: live._id }).expect(403);
+    await stranger.post('/api/payments/commitment').send({ itemId: live._id }).expect(403);
 });
 
 test('payments are private to their owner', async () => {
     const { buyer, item } = await wonItem();
-    const start = await buyer.post('/api/payments/deposit').send({ itemId: item._id }).expect(202);
+    const start = await buyer.post('/api/payments/commitment').send({ itemId: item._id }).expect(202);
     const { agent: stranger } = await signUp();
     await stranger.get(`/api/payments/${start.body._id}`).expect(404);
+});
+
+test('in fee mode the free "commit" button is disabled', async () => {
+    const { buyer, item } = await wonItem();
+    await buyer.post(`/api/items/${item._id}/commit`).expect(409);
 });

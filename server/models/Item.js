@@ -6,11 +6,13 @@ const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000;
 // Anti-sniping: a bid in the final 2 minutes pushes the end time out to 2 minutes from now,
 // so nobody can win by bidding in the last second when others can't react.
 const SNIPE_WINDOW_MS = 2 * 60 * 1000;
-const DEPOSIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+// After winning, the buyer has 24 hours to commit to collecting the item.
+const COMMIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-// Deposit = 10% of the winning price, between KES 100 and KES 2,000.
-function depositFor(price) {
-    return Math.min(2000, Math.max(100, Math.round(price * 0.1)));
+// Commitment fee (only used when COMMITMENT_MODE=fee): a small, flat, non-refundable
+// fee the winner pays Mnada. It's Mnada's own service fee, never the seller's money.
+function commitFeeFor(price) {
+    return price < 5000 ? 50 : 100;
 }
 
 const itemSchema = new mongoose.Schema({
@@ -35,14 +37,18 @@ const itemSchema = new mongoose.Schema({
     status: { type: String, enum: ['active', 'sold', 'expired'], default: 'active' },
     winner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     closedAt: { type: Date, default: null },
-    // After winning, the buyer pays a small M-Pesa deposit to confirm they'll collect.
-    depositAmount: { type: Number, default: 0 },
-    depositDueAt: { type: Date, default: null },
-    depositPaid: { type: Boolean, default: false },
+    // After the auction: the winner commits within 24h, then the seller marks it collected.
+    commitDueAt: { type: Date, default: null },
+    committedAt: { type: Date, default: null },
+    collectedAt: { type: Date, default: null },
+    commitFee: { type: Number, default: 0 },
+    secondChance: { type: Boolean, default: false }, // current winner is a runner-up offered the item
+    passedOver: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], // earlier winners who fell through
     views: { type: Number, default: 0 },
 }, { timestamps: true });
 
 itemSchema.index({ status: 1, expiresAt: 1 });
+itemSchema.index({ status: 1, committedAt: 1, commitDueAt: 1 });
 itemSchema.index({ status: 1, category: 1, createdAt: -1 });
 
 // Smallest amount the next bid must reach: at least KES 50 or 5% more,
@@ -57,6 +63,7 @@ itemSchema.set('toJSON', {
     transform(doc, ret) {
         ret.minNextBid = minNextBid(ret);
         delete ret.__v;
+        delete ret.passedOver;
         return ret;
     },
 });
@@ -74,5 +81,5 @@ module.exports.CONDITIONS = CONDITIONS;
 module.exports.AUCTION_DURATION_MS = AUCTION_DURATION_MS;
 module.exports.minNextBid = minNextBid;
 module.exports.SNIPE_WINDOW_MS = SNIPE_WINDOW_MS;
-module.exports.DEPOSIT_WINDOW_MS = DEPOSIT_WINDOW_MS;
-module.exports.depositFor = depositFor;
+module.exports.COMMIT_WINDOW_MS = COMMIT_WINDOW_MS;
+module.exports.commitFeeFor = commitFeeFor;

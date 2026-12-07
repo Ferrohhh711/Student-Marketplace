@@ -1,0 +1,43 @@
+# Render "blueprint": tells Render exactly how to build and run Mnada.
+# In the Render dashboard: New + → Blueprint → pick this repo. Render reads this file.
+# Values marked `sync: false` are secrets: Render asks you to paste them in its
+# dashboard, so they never live in this (public) repository.
+services:
+  - type: web
+    name: mnada
+    runtime: node
+    plan: free
+    region: frankfurt          # Render's closest region to Nairobi
+    branch: main
+    buildCommand: npm ci && npm --prefix web ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true    # Render creates a long random secret for us
+      - key: COMMITMENT_MODE
+        value: confirm         # switch to "fee" once the business has an M-Pesa Till
+      - key: CLIENT_ORIGINS
+        value: https://mnada.ke,https://www.mnada.ke,https://mnada.onrender.com
+      - key: MONGODB_URI
+        sync: false
+      - key: SMS_PROVIDER
+        value: africastalking
+      - key: AT_USERNAME
+        sync: false
+      - key: AT_API_KEY
+        sync: false
+      - key: AT_SENDER_ID
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

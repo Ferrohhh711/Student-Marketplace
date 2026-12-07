@@ -1,19 +1,18 @@
 // Closes auctions whose time is up.
 //
 // Every 30 seconds: each finished auction becomes `sold` (highest bidder wins
-// and gets 24h to pay the M-Pesa deposit) or `expired` (no bids). Winner,
-// seller and anyone watching the item are told immediately.
+// and gets 24h to commit to collecting) or `expired` (no bids). Winner, seller
+// and anyone watching the item are told immediately. It also handles winners
+// whose 24 hours ran out (see handover.js).
 const Item = require('../models/Item');
 const { notify } = require('./notify');
 const { toItem } = require('./realtime');
-
-const { depositFor, DEPOSIT_WINDOW_MS } = Item;
+const { winnerTerms, processOverdueCommitments } = require('./handover');
 
 async function closeOne(item, now) {
     const sold = item.bidCount > 0;
     const update = sold
-        ? { status: 'sold', winner: item.highestBidder, closedAt: now,
-            depositAmount: depositFor(item.price), depositDueAt: new Date(now.getTime() + DEPOSIT_WINDOW_MS) }
+        ? { status: 'sold', winner: item.highestBidder, closedAt: now, ...winnerTerms(item.price, now, false) }
         : { status: 'expired', closedAt: now };
 
     // Conditional update: if two server copies run the closer at once, only one wins.
@@ -26,9 +25,9 @@ async function closeOne(item, now) {
     if (sold) {
         const price = `KES ${item.price.toLocaleString()}`;
         tasks.push(notify(item.highestBidder, { type: 'won', item: item._id, link,
-            text: `You won ${item.name} for ${price}! Pay the KES ${update.depositAmount.toLocaleString()} deposit within 24 hours to secure it.` }));
+            text: `You won ${item.name} for ${price}! Confirm within 24 hours that you'll collect it.` }));
         tasks.push(notify(item.seller, { type: 'sold', item: item._id, link,
-            text: `${item.name} sold for ${price}. We'll let you know when the buyer pays the deposit.` }));
+            text: `${item.name} sold for ${price}. We'll tell you as soon as the buyer confirms.` }));
     } else {
         tasks.push(notify(item.seller, { type: 'expired', item: item._id, link,
             text: `${item.name} ended with no bids. Try relisting with a lower starting price.` }));
@@ -44,6 +43,7 @@ async function closeDueAuctions(now = new Date()) {
         const status = await closeOne(item, now);
         if (status) counts[status] += 1;
     }
+    counts.lapsed = await processOverdueCommitments(now);
     return counts;
 }
 

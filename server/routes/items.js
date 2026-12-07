@@ -8,6 +8,9 @@ const { validate, objectId } = require('../middleware/validate');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { publicItem, escapeRegex } = require('../utils/format');
 const { isOurImageUrl } = require('../services/images');
+const handover = require('../services/handover');
+const env = require('../config/env');
+const { notify } = require('../services/notify');
 
 const { CATEGORIES, CONDITIONS, AUCTION_DURATION_MS } = Item;
 const router = express.Router();
@@ -63,9 +66,9 @@ router.get('/mine', requireAuth, async (req, res) => {
     res.json(items.map(i => publicItem(i)));
 });
 
-// GET /api/items/won — auctions I won, with the seller's contact so we can arrange pickup
+// GET /api/items/won — auctions I won (including second-chance offers), with seller contact
 router.get('/won', requireAuth, async (req, res) => {
-    const items = await Item.find({ winner: req.user._id }).populate('seller').sort({ closedAt: -1 });
+    const items = await Item.find({ winner: req.user._id, status: 'sold' }).populate('seller').sort({ closedAt: -1 });
     res.json(items.map(i => publicItem(i, { includeContact: true })));
 });
 
@@ -138,6 +141,59 @@ router.delete('/:id', requireAuth, validate(idParams), async (req, res) => {
         Bid.deleteMany({ item: item._id }),
         User.updateMany({ favorites: item._id }, { $pull: { favorites: item._id } }),
     ]);
+    res.status(204).end();
+});
+
+// ---- After the auction (see services/handover.js) -------------------------------
+
+async function loadSold(req) {
+    const item = await Item.findById(req.valid.params.id);
+    if (!item) throw new HttpError(404, 'Item not found');
+    if (item.status !== 'sold') throw new HttpError(409, 'This item is not awaiting handover');
+    return item;
+}
+
+// POST /api/items/:id/commit — winner: "I'll collect it" (free mode only; fee mode commits via payment)
+router.post('/:id/commit', requireAuth, validate(idParams), async (req, res) => {
+    if (env.COMMITMENT_MODE === 'fee') throw new HttpError(409, 'Pay the commitment fee to confirm');
+    const item = await loadSold(req);
+    if (!item.winner?.equals(req.user._id)) throw new HttpError(403, 'Only the winner can confirm');
+    const updated = await handover.commit(item._id, req.user._id);
+    if (!updated) throw new HttpError(409, 'The 24-hour window has closed');
+    await updated.populate('seller', '+phone');
+    res.json(publicItem(updated, { includeContact: true }));
+});
+
+// POST /api/items/:id/decline — winner backs out before committing.
+// A strike if they won outright; free if it was a second-chance offer.
+router.post('/:id/decline', requireAuth, validate(idParams), async (req, res) => {
+    const item = await loadSold(req);
+    if (!item.winner?.equals(req.user._id)) throw new HttpError(403, 'Only the winner can decline');
+    if (item.committedAt) throw new HttpError(409, "You've already confirmed. Message the seller if plans changed");
+    await handover.dropWinner(item, 'declined', { strike: !item.secondChance });
+    res.status(204).end();
+});
+
+// POST /api/items/:id/collected — seller: the buyer picked it up and paid. Deal done.
+router.post('/:id/collected', requireAuth, validate(idParams), async (req, res) => {
+    const item = await loadSold(req);
+    if (!item.seller.equals(req.user._id)) throw new HttpError(403, 'Only the seller can mark this');
+    const done = await Item.findOneAndUpdate(
+        { _id: item._id, status: 'sold', committedAt: { $ne: null }, collectedAt: null },
+        { $set: { collectedAt: new Date() } }, { returnDocument: 'after' }
+    );
+    if (!done) throw new HttpError(409, 'The buyer has to confirm before you can mark it collected');
+    notify(done.winner, { type: 'collected', item: done._id, link: `/items/${done._id}`,
+        text: `Enjoy your ${done.name}! The seller marked it as collected.` }).catch(() => {});
+    res.status(204).end();
+});
+
+// POST /api/items/:id/no-show — seller: buyer confirmed but never came. Strike + runner-up.
+router.post('/:id/no-show', requireAuth, validate(idParams), async (req, res) => {
+    const item = await loadSold(req);
+    if (!item.seller.equals(req.user._id)) throw new HttpError(403, 'Only the seller can report this');
+    if (!item.committedAt || item.collectedAt) throw new HttpError(409, 'Only a confirmed, uncollected sale can be reported');
+    await handover.dropWinner(item, 'no-show', { strike: true });
     res.status(204).end();
 });
 

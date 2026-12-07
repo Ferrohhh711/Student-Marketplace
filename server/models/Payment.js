@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const paymentSchema = new mongoose.Schema({
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     item: { type: mongoose.Schema.Types.ObjectId, ref: 'Item', required: true },
-    purpose: { type: String, enum: ['deposit'], default: 'deposit' },
+    purpose: { type: String, enum: ['commitment-fee'], default: 'commitment-fee' },
     amount: { type: Number, required: true, min: 1 },
     phone: { type: String, required: true },
     status: { type: String, enum: ['pending', 'paid', 'failed'], default: 'pending' },

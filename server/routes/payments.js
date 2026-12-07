@@ -9,27 +9,29 @@ const { validate, objectId } = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
 const { limits } = require('../middleware/security');
 const mpesa = require('../services/mpesa');
-const { notify } = require('../services/notify');
+const handover = require('../services/handover');
 const { toUser } = require('../services/realtime');
 
 const router = express.Router();
 
 const shapePayment = p => ({ _id: p._id, item: p.item, amount: p.amount, status: p.status, mpesaReceipt: p.mpesaReceipt, resultDesc: p.resultDesc, createdAt: p.createdAt, paidAt: p.paidAt });
 
-// POST /api/payments/deposit { itemId } — winner pays the deposit; their phone gets the PIN prompt.
-router.post('/deposit', requireAuth, limits.bids, validate({ body: z.object({ itemId: objectId }).strict() }), async (req, res) => {
+// POST /api/payments/commitment { itemId } — (fee mode) the winner pays Mnada's small
+// commitment fee; their phone gets the M-Pesa PIN prompt. Paying = committing.
+router.post('/commitment', requireAuth, limits.bids, validate({ body: z.object({ itemId: objectId }).strict() }), async (req, res) => {
+    if (env.COMMITMENT_MODE !== 'fee') throw new HttpError(409, 'Commitment fees are not enabled');
     const item = await Item.findById(req.valid.body.itemId);
     if (!item) throw new HttpError(404, 'Item not found');
-    if (item.status !== 'sold' || !item.winner?.equals(req.user._id)) throw new HttpError(403, 'Only the auction winner can pay this deposit');
-    if (item.depositPaid) throw new HttpError(409, 'Deposit already paid');
-    if (item.depositDueAt && item.depositDueAt < new Date()) throw new HttpError(409, 'The deposit window has closed');
+    if (item.status !== 'sold' || !item.winner?.equals(req.user._id)) throw new HttpError(403, 'Only the auction winner can pay this');
+    if (item.committedAt) throw new HttpError(409, 'Already confirmed');
+    if (!item.commitDueAt || item.commitDueAt < new Date()) throw new HttpError(409, 'The 24-hour window has closed');
 
     const recent = await Payment.findOne({ item: item._id, user: req.user._id, status: 'pending', createdAt: { $gt: new Date(Date.now() - 2 * 60 * 1000) } });
     if (recent) throw new HttpError(409, 'Check your phone for the M-Pesa prompt', { paymentId: recent._id });
 
-    const payment = await Payment.create({ user: req.user._id, item: item._id, amount: item.depositAmount, phone: req.user.phone });
+    const payment = await Payment.create({ user: req.user._id, item: item._id, amount: item.commitFee, phone: req.user.phone });
     try {
-        const ids = await mpesa.stkPush({ phone: req.user.phone, amount: item.depositAmount, reference: `NA${String(item._id).slice(-8)}`, description: 'Deposit' });
+        const ids = await mpesa.stkPush({ phone: req.user.phone, amount: item.commitFee, reference: `MNADA${String(item._id).slice(-6)}`, description: 'Commitment' });
         payment.checkoutRequestId = ids.checkoutRequestId;
         payment.merchantRequestId = ids.merchantRequestId;
         await payment.save();
@@ -82,13 +84,10 @@ async function processCallback(body) {
 
     toUser(payment.user, 'payment', shapePayment(changed));
     if (status !== 'paid') return;
-    const item = await Item.findOneAndUpdate({ _id: payment.item, depositPaid: false }, { $set: { depositPaid: true } }, { returnDocument: 'after' });
-    if (!item) return;
-    const link = `/items/${item._id}`;
-    await Promise.allSettled([
-        notify(item.seller, { type: 'deposit-paid', item: item._id, link, text: `The buyer paid the deposit for ${item.name}. Arrange pickup in Messages.` }),
-        notify(payment.user, { type: 'deposit-paid', item: item._id, link, text: `Deposit received for ${item.name}. Receipt ${changed.mpesaReceipt}.` }),
-    ]);
+    // Paid = committed. If the window closed while they were paying, the fee is
+    // recorded and support can sort it out (rare; logged for follow-up).
+    const item = await handover.commit(payment.item, payment.user);
+    if (!item) console.warn(`Commitment fee ${changed.mpesaReceipt} paid but item ${payment.item} could not be committed`);
 }
 
 // POST /api/payments/mpesa/callback/:secret — called by Safaricom, not by browsers.

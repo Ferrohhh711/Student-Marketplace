@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 // In-app alerts ("You've been outbid", "You won!"). Kept for 60 days.
 const notificationSchema = new mongoose.Schema({
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    type: { type: String, required: true, enum: ['outbid', 'won', 'sold', 'expired', 'message', 'deposit-paid', 'new-bid'] },
+    type: { type: String, required: true, enum: ['outbid', 'won', 'sold', 'expired', 'message', 'committed', 'collected', 'second-chance', 'strike', 'new-bid'] },
     text: { type: String, required: true, maxlength: 300 },
     item: { type: mongoose.Schema.Types.ObjectId, ref: 'Item' },
     link: { type: String, default: '' },

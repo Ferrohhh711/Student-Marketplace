@@ -25,6 +25,10 @@ const schema = z.object({
     AT_API_KEY: z.string().optional().default(''),
     AT_SENDER_ID: z.string().optional().default(''),  // optional branded sender name
 
+    // How winners commit to collecting: `confirm` (a button, free) or `fee` (pay a small
+    // M-Pesa commitment fee; needs a registered business with a Till/Paybill).
+    COMMITMENT_MODE: z.enum(['confirm', 'fee']).default('confirm'),
+
     // M-Pesa (Safaricom Daraja). `mock` simulates payments locally.
     MPESA_PROVIDER: z.enum(['mock', 'daraja']).default('mock'),
     MPESA_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
@@ -53,7 +57,8 @@ env.clientOrigins = env.CLIENT_ORIGINS.split(',').map(s => s.trim()).filter(Bool
 if (env.isProd) {
     const problems = [];
     if (env.SMS_PROVIDER !== 'africastalking' || !env.AT_USERNAME || !env.AT_API_KEY) problems.push('Africa\'s Talking SMS is not configured');
-    if (env.MPESA_PROVIDER !== 'daraja') problems.push('MPESA_PROVIDER must be daraja');
+    if (env.COMMITMENT_MODE === 'fee' && env.MPESA_PROVIDER !== 'daraja') problems.push('Commitment fees need MPESA_PROVIDER=daraja');
+    if (!(env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET)) problems.push('Cloudinary is not configured (server disks on free hosting are wiped on restart)');
     if (problems.length) { console.error('Production config errors:\n  - ' + problems.join('\n  - ')); process.exit(1); }
 }
 if (env.MPESA_PROVIDER === 'daraja') {

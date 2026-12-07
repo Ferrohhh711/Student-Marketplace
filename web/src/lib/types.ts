@@ -16,6 +16,14 @@ export interface PublicUser {
 export interface Me extends PublicUser {
   phone: string
   favorites?: string[]
+  strikes: number
+  canBid: boolean
+}
+
+export interface AppConfig {
+  commitmentMode: 'confirm' | 'fee'
+  commitWindowHours: number
+  strikeLimit: number
 }
 
 export interface Item {
@@ -36,9 +44,11 @@ export interface Item {
   status: 'active' | 'sold' | 'expired'
   winner?: string | null
   closedAt?: string | null
-  depositAmount: number
-  depositDueAt?: string | null
-  depositPaid: boolean
+  commitDueAt?: string | null
+  committedAt?: string | null
+  collectedAt?: string | null
+  commitFee: number
+  secondChance: boolean
   views: number
   createdAt: string
   sellerContact?: { phone: string }
@@ -82,7 +92,7 @@ export interface Activity {
 
 export interface Notification {
   _id: string
-  type: 'outbid' | 'won' | 'sold' | 'expired' | 'message' | 'deposit-paid' | 'new-bid'
+  type: 'outbid' | 'won' | 'sold' | 'expired' | 'message' | 'committed' | 'collected' | 'second-chance' | 'strike' | 'new-bid'
   text: string
   link: string
   read: boolean

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, Gavel, MessageCircle, PartyPopper, Timer, TrendingUp, Wallet } from 'lucide-react'
+import { AlertTriangle, Bell, CheckCircle2, Gavel, Handshake, MessageCircle, PartyPopper, RotateCcw, Timer, TrendingUp } from 'lucide-react'
 import { api } from '../lib/api'
 import { ago } from '../lib/format'
 import type { Notification } from '../lib/types'
 
 const ICONS: Record<Notification['type'], typeof Bell> = {
-  outbid: TrendingUp, won: PartyPopper, sold: Gavel, expired: Timer, message: MessageCircle, 'deposit-paid': Wallet, 'new-bid': Gavel,
+  outbid: TrendingUp, won: PartyPopper, sold: Gavel, expired: Timer, message: MessageCircle, 'new-bid': Gavel,
+  committed: Handshake, collected: CheckCircle2, 'second-chance': RotateCcw, strike: AlertTriangle,
 }
 
 export function NotificationBell() {

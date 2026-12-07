@@ -12,7 +12,7 @@ import type { BidEntry, Item, LiveBid } from '../lib/types'
 import { CountdownBig, urgency } from '../components/Countdown'
 import { PriceRoll } from '../components/PriceRoll'
 import { TONE_COLOURS, useAtmosphere } from '../components/Atmosphere'
-import { DepositPanel } from '../components/DepositPanel'
+import { HandoverPanel } from '../components/HandoverPanel'
 import { Empty } from '../components/Empty'
 
 export function ItemPage() {
@@ -87,8 +87,8 @@ export function ItemPage() {
 
         <aside className="console-wrap">
           <div className="console">
-            <BidConsole item={it} flash={flash} isSeller={isSeller} signedIn={Boolean(me)} />
-            {isWinner && it.status === 'sold' && <DepositPanel item={it} />}
+            <BidConsole item={it} flash={flash} isSeller={isSeller} signedIn={Boolean(me)} canBid={me?.canBid ?? true} />
+            {it.status === 'sold' && (isWinner || isSeller) && <HandoverPanel item={it} role={isWinner ? 'winner' : 'seller'} />}
             <BidHistory bids={bids.data ?? []} highlight={flash?._id} />
           </div>
         </aside>
@@ -97,7 +97,7 @@ export function ItemPage() {
   )
 }
 
-function BidConsole({ item, flash, isSeller, signedIn }: { item: Item; flash: BidEntry | null; isSeller: boolean; signedIn: boolean }) {
+function BidConsole({ item, flash, isSeller, signedIn, canBid }: { item: Item; flash: BidEntry | null; isSeller: boolean; signedIn: boolean; canBid: boolean }) {
   const qc = useQueryClient()
   const toast = useToast()
   const navigate = useNavigate()
@@ -164,11 +164,13 @@ function BidConsole({ item, flash, isSeller, signedIn }: { item: Item; flash: Bi
 
           {isSeller ? (
             <p className="console-note">This is your listing. You'll be notified of every bid.</p>
+          ) : !canBid ? (
+            <p className="console-note">Bidding is paused on your account after two missed collections. It reopens 6 months after your first strike.</p>
           ) : item.youAreHighestBidder ? (
             <p className="console-note">Sit tight. We'll alert you instantly if someone outbids you.</p>
           ) : confirming ? (
             <div className="confirm">
-              <p>Place a bid of <strong className="num">{kes(confirming)}</strong>?<br /><small>If you win, you'll pay a 10% M-Pesa deposit to secure it.</small></p>
+              <p>Place a bid of <strong className="num">{kes(confirming)}</strong>?<br /><small>If you win, you'll have 24 hours to confirm you'll collect it.</small></p>
               <div className="confirm__actions">
                 <button className="btn btn--glass" onClick={() => setConfirming(null)}>Cancel</button>
                 <button className="btn btn--molten" disabled={place.isPending} onClick={() => place.mutate(confirming)}>

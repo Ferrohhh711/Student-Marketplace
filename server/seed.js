@@ -95,20 +95,20 @@ async function seed() {
         }
     }
 
-    // A finished auction Mary won: she has a deposit to pay.
+    // A finished auction Mary won: she has 24h to confirm she'll collect it.
     const won = await Item.create({
         seller: users.brian._id, name: 'Floor lamp + nightstand set', category: 'Other', condition: 'Used - Good',
         location: 'Madaraka', description: 'Bedside table with drawer and a warm-light lamp.', startingPrice: 2500,
         price: 3100, bidCount: 2, highestBidder: users.mary._id, winner: users.mary._id, status: 'sold',
         images: [await photo('bed-nightstand')], expiresAt: new Date(now - 2 * HOUR), closedAt: new Date(now - 2 * HOUR),
-        depositAmount: Item.depositFor(3100), depositDueAt: new Date(now + 22 * HOUR),
+        commitDueAt: new Date(now + 22 * HOUR), commitFee: Item.commitFeeFor(3100),
     });
     await Bid.create([
         { item: won._id, bidder: users.kevin._id, amount: 2500, createdAt: new Date(now - 10 * HOUR) },
         { item: won._id, bidder: users.mary._id, amount: 3100, createdAt: new Date(now - 3 * HOUR) },
     ]);
     await Notification.create({ user: users.mary._id, type: 'won', item: won._id, link: `/items/${won._id}`,
-        text: `You won ${won.name} for KES 3,100! Pay the KES ${won.depositAmount} deposit within 24 hours to secure it.` });
+        text: `You won ${won.name} for KES 3,100! Confirm within 24 hours that you'll collect it.` });
 
     // A conversation between Mary (buyer) and Felix (seller) about the velvet sofa.
     const sofa = await Item.findOne({ name: 'Emerald velvet sofa' });

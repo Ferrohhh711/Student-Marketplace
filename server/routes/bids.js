@@ -35,6 +35,7 @@ router.post('/', requireAuth, limits.bids, validate({
     if (item.status !== 'active' || item.expiresAt <= new Date()) throw new HttpError(409, 'This auction has ended');
     if (item.seller.equals(me)) throw new HttpError(403, "You can't bid on your own item");
     if (item.highestBidder?.equals(me)) throw new HttpError(409, "You're already the highest bidder");
+    if (!req.user.canBid()) throw new HttpError(403, 'Bidding is paused on your account after two missed collections. It reopens 6 months after your first strike.');
 
     const min = minNextBid(item);
     if (amount < min) throw new HttpError(400, `Bid at least KES ${min.toLocaleString()}`, { minNextBid: min });

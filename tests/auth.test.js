@@ -130,3 +130,19 @@ test('session endpoint reports signed-out without an error status', async () => 
     const res = await agent.get('/api/auth/session').expect(200);
     assert.equal(res.body.user._id, user._id);
 });
+
+test('login limits count per phone number, so a shared campus IP is not locked out', async () => {
+    process.env.TEST_RATE_LIMITS = '1';
+    try {
+        // 10 wrong guesses at one number from one address...
+        for (let i = 0; i < 10; i++) {
+            await request(app).post('/api/auth/login').send({ phone: '0711000001', password: 'wrongpass1' }).expect(401);
+        }
+        // ...the 11th is blocked for that number,
+        await request(app).post('/api/auth/login').send({ phone: '0711000001', password: 'wrongpass1' }).expect(429);
+        // but someone else on the same network can still sign in.
+        await request(app).post('/api/auth/login').send({ phone: '0711000002', password: 'wrongpass1' }).expect(401);
+    } finally {
+        delete process.env.TEST_RATE_LIMITS;
+    }
+});

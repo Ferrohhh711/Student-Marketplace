@@ -68,18 +68,19 @@ function Won() {
   return (
     <Grid loading={isLoading}
       items={(data ?? []).map((i, n) => (
-        <ItemCard key={i._id} item={i} index={n} badge={i.depositPaid
-          ? <span className="flag flag--lead"><Trophy size={12} /> Secured</span>
-          : <span className="flag flag--hot">Pay {kes(i.depositAmount)} deposit</span>} />
+        <ItemCard key={i._id} item={i} index={n} badge={i.collectedAt
+          ? <span className="flag flag--lead"><Trophy size={12} /> Collected</span>
+          : i.committedAt ? <span className="flag flag--lead">Confirmed · arrange pickup</span>
+          : <span className="flag flag--hot">{i.secondChance ? 'Second chance · confirm' : 'Confirm within 24h'}</span>} />
       ))}
-      empty={<Empty title="Nothing won yet">When an auction you lead closes, it lands here and you pay the deposit to secure it.</Empty>} />
+      empty={<Empty title="Nothing won yet">When an auction you lead closes, it lands here. Confirm within 24 hours that you'll collect it.</Empty>} />
   )
 }
 
 function Selling() {
   const { data, isLoading } = useQuery({ queryKey: ['mine'], queryFn: () => api<Item[]>('/items/mine') })
   const label = (i: Item) => i.status === 'active' ? null
-    : i.status === 'sold' ? <span className={`flag ${i.depositPaid ? 'flag--lead' : 'flag--hot'}`}>{i.depositPaid ? 'Sold · deposit paid' : 'Sold · awaiting deposit'}</span>
+    : i.status === 'sold' ? <span className={`flag ${i.committedAt ? 'flag--lead' : 'flag--hot'}`}>{i.collectedAt ? 'Sold · collected' : i.committedAt ? 'Sold · buyer confirmed' : 'Sold · awaiting buyer'}</span>
     : <span className="flag">Ended · no bids</span>
   return (
     <Grid loading={isLoading}
@@ -124,6 +125,11 @@ function Account({ me }: { me: MeType }) {
         <label className="field"><span className="field__label">Name</span><input value={name} onChange={e => setName(e.target.value)} maxLength={80} /></label>
         <label className="field"><span className="field__label">Area</span><input value={location} onChange={e => setLocation(e.target.value)} maxLength={80} /></label>
         <p className="fine">Phone: <span className="num">{prettyPhone(me.phone)}</span> (verified). Only shown to signed-in buyers on your listings.</p>
+        <p className={`standing ${me.canBid ? (me.strikes ? 'standing--warn' : '') : 'standing--blocked'}`}>
+          {!me.canBid ? 'Bidding paused: 2 strikes in the last 6 months.'
+            : me.strikes ? `1 strike in the last 6 months. One more pauses bidding.`
+            : 'Good standing. No strikes.'}
+        </p>
         <button className="btn btn--glass" disabled={save.isPending}>Save profile</button>
       </form>
 

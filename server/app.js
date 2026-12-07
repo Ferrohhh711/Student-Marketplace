@@ -43,6 +43,11 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api', limits.general, originCheck);
+
+// Settings the app needs to know about (nothing secret here).
+app.get('/api/config', (req, res) => {
+    res.json({ commitmentMode: env.COMMITMENT_MODE, commitWindowHours: 24, strikeLimit: 2 });
+});
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/uploads', require('./routes/uploads'));

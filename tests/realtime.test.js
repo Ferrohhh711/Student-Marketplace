@@ -58,7 +58,7 @@ test('bids are broadcast live, and the previous leader is notified they were out
     assert.equal((await first.get('/api/notifications')).body.unread, 0);
 });
 
-test('closing an auction notifies winner and seller and sets the deposit', async () => {
+test('closing an auction notifies winner and seller and starts the 24h commit window', async () => {
     const { agent: seller, user: sellerUser } = await signUp();
     const item = await createItem(seller, { startingPrice: 15000 });
     const { agent: buyer, user: buyerUser } = await signUp();
@@ -67,13 +67,13 @@ test('closing an auction notifies winner and seller and sets the deposit', async
     await closeDueAuctions();
 
     const closed = await Item.findById(item._id);
-    assert.equal(closed.depositAmount, 1500);
-    assert.ok(closed.depositDueAt > new Date());
+    assert.ok(closed.commitDueAt > new Date());
+    assert.equal(closed.committedAt, null);
     assert.equal(await Notification.countDocuments({ user: buyerUser._id, type: 'won' }), 1);
     assert.equal(await Notification.countDocuments({ user: sellerUser._id, type: 'sold' }), 1);
 
     // Running the closer again does nothing (no duplicate notifications).
-    assert.deepEqual(await closeDueAuctions(), { sold: 0, expired: 0 });
+    assert.deepEqual(await closeDueAuctions(), { sold: 0, expired: 0, lapsed: 0 });
 });
 
 test('my bids shows best bid and winning state', async () => {

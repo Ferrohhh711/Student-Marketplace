@@ -9,7 +9,8 @@
     "seed": "node server/seed.js",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "dev:web": "npm --prefix web run dev",
-    "build": "npm --prefix web run build"
+    "build": "npm --prefix web run build",
+    "backup": "node server/backup.js"
   },
   "keywords": [
     "auction",

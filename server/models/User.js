@@ -9,6 +9,12 @@ const userSchema = new mongoose.Schema({
     password: { type: String, required: true, select: false },
     location: { type: String, trim: true, maxlength: 80, default: '' },
     favorites: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Item' }],
+    // Strikes for not following through on a won auction. 2 in 6 months blocks bidding.
+    strikes: [{
+        item: { type: mongoose.Schema.Types.ObjectId, ref: 'Item' },
+        reason: { type: String, enum: ['no-confirm', 'declined', 'no-show'] },
+        at: { type: Date, default: Date.now },
+    }],
     // Bumped on logout-everywhere / password change: every older session token stops working.
     tokenVersion: { type: Number, default: 0, select: false },
 }, { timestamps: true });
@@ -25,4 +31,15 @@ userSchema.methods.matchPassword = function (candidate) {
     return bcrypt.compare(candidate, this.password);
 };
 
+const STRIKE_LIMIT = 2;
+const STRIKE_MEMORY_MS = 180 * 24 * 60 * 60 * 1000;
+
+userSchema.methods.activeStrikes = function (now = Date.now()) {
+    return (this.strikes || []).filter(s => now - new Date(s.at).getTime() < STRIKE_MEMORY_MS);
+};
+userSchema.methods.canBid = function () {
+    return this.activeStrikes().length < STRIKE_LIMIT;
+};
+
 module.exports = mongoose.model('User', userSchema);
+module.exports.STRIKE_LIMIT = STRIKE_LIMIT;

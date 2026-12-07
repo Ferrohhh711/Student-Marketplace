@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { ArrowRight, Search, ShieldCheck, Smartphone, Zap } from 'lucide-react'
+import { ArrowRight, Handshake, Search, ShieldCheck, Zap } from 'lucide-react'
 import { api } from '../lib/api'
 import { CATEGORIES, type Category, type ItemPage } from '../lib/types'
 import { categoryTone, kes } from '../lib/format'
@@ -53,7 +53,7 @@ export function Home() {
           </h1>
           <p className="hero__lede">
             Bid on what students leave behind: sofas, desks, beds and fridges, from Juja to Kilimani.
-            48-hour auctions, live prices, deposits through M-Pesa.
+            48-hour auctions, live prices, and every buyer is a verified phone number.
           </p>
           <div className="hero__cta">
             <a href="#browse" className="btn btn--molten btn--lg">Start bidding <ArrowRight size={18} /></a>
@@ -62,7 +62,7 @@ export function Home() {
           <ul className="hero__promises">
             <li><Zap size={15} /> Prices move live</li>
             <li><ShieldCheck size={15} /> Verified phone numbers</li>
-            <li><Smartphone size={15} /> M-Pesa secured</li>
+            <li><Handshake size={15} /> No-show protection</li>
           </ul>
         </div>
 

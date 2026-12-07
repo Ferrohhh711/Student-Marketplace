@@ -27,7 +27,11 @@ const code = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from the
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 12);
 
 function me(user) {
-    return { _id: user._id, name: user.name, phone: user.phone, location: user.location, createdAt: user.createdAt };
+    return {
+        _id: user._id, name: user.name, phone: user.phone, location: user.location, createdAt: user.createdAt,
+        strikes: user.activeStrikes ? user.activeStrikes().length : 0,
+        canBid: user.canBid ? user.canBid() : true,
+    };
 }
 
 // Step 1 of sign-up / password reset: text a code to the phone.
