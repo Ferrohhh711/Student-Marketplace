@@ -33,7 +33,7 @@ async function sendCode(phone, purpose) {
         expiresAt: new Date(now + CODE_TTL_MS),
         purgeAt: new Date(now + 60 * 60 * 1000),
     });
-    await sendSms(phone, `${code} is your Nairobi Auction code. It expires in 10 minutes. Never share it with anyone.`);
+    await sendSms(phone, `${code} is your Mnada code. It expires in 10 minutes. Never share it with anyone.`);
 }
 
 // Throws unless `code` is the current valid code. Consumes it on success.

@@ -127,7 +127,7 @@ export function SignUp() {
     <AuthShell kicker={`Step ${step} of 2`} title={step === 1 ? <>Join the <span className="serif">auction.</span></> : <>Check your <span className="serif">texts.</span></>}>
       {step === 1 ? (
         <form className="auth__form" onSubmit={sendCode}>
-          <p className="auth__lede">We text you a code to prove the number is yours. Every account on Nairobi Auction is a verified phone.</p>
+          <p className="auth__lede">We text you a code to prove the number is yours. Every account on Mnada is a verified phone.</p>
           <PhoneField value={phone} onChange={setPhone} autoFocus />
           {error && <p className="field__error" role="alert">{error}</p>}
           <button className="btn btn--molten btn--lg" disabled={busy}>{busy ? 'Sending…' : 'Text me a code'}</button>

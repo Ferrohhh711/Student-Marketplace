@@ -31,8 +31,8 @@
 .wordmark { display: inline-flex; align-items: center; gap: 9px; flex-shrink: 0; }
 .wordmark__mark svg { animation: bloom 14s linear infinite; }
 @keyframes bloom { to { transform: rotate(360deg); } }
-.wordmark__text { font-weight: 780; font-size: 1.18rem; letter-spacing: -0.045em; }
-.wordmark__text .serif { font-size: 1.32rem; margin-left: 2px; background: linear-gradient(100deg, var(--marigold), var(--coral) 55%, var(--jacaranda)); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: 2px; }
+.wordmark__text { font-weight: 800; font-size: 1.42rem; letter-spacing: -0.06em; }
+.wordmark__text .serif { font-size: 1.9rem; line-height: 0; margin-left: 1px; background: linear-gradient(100deg, var(--marigold), var(--coral) 55%, var(--jacaranda)); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: 2px; }
 
 .live-dot { display: inline-flex; align-items: center; gap: 7px; font-size: 0.72rem; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; color: var(--text-faint); }
 .live-dot > span { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }

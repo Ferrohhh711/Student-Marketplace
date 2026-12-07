@@ -13,7 +13,7 @@ async function main() {
     const server = http.createServer(app);
     initRealtime(server);
     server.listen(env.PORT, () => {
-        console.log(`Nairobi Auction API on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+        console.log(`Mnada API on http://localhost:${env.PORT} (${env.NODE_ENV})`);
     });
 
     // Finish in-flight requests before exiting when the host restarts us.

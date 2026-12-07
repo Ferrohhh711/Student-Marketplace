@@ -43,7 +43,7 @@ async function processImage(buffer) {
 async function store(buffer) {
     if (env.cloudinaryEnabled) {
         return new Promise((resolve, reject) => {
-            cloudinary.uploader.upload_stream({ folder: 'nairobi-auction', resource_type: 'image' }, (err, result) =>
+            cloudinary.uploader.upload_stream({ folder: 'mnada', resource_type: 'image' }, (err, result) =>
                 err ? reject(new HttpError(502, 'Image upload failed')) : resolve(result.secure_url)
             ).end(buffer);
         });

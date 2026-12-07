@@ -1,6 +1,6 @@
-# Nairobi Auction
+# Mnada
 
-A furniture auction marketplace for students in Nairobi. Students list a desk, bed or fridge they are moving out with, others bid for 48 hours, and the highest bidder wins.
+*Mnada* is Swahili for auction. It's a furniture auction marketplace for students in Nairobi. Students list a desk, bed or fridge they are moving out with, others bid for 48 hours, and the highest bidder wins.
 
 ## Run it locally
 

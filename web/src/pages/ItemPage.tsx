@@ -248,7 +248,7 @@ function SellerCard({ item, signedIn, isSeller }: { item: Item; signedIn: boolea
         <span className="avatar avatar--lg">{item.seller.name.split(' ').map(p => p[0]).slice(0, 2).join('')}</span>
         <span>
           <strong>{item.seller.name}</strong>
-          <small>{item.seller.location || 'Nairobi'} · on Nairobi Auction since {memberSince(item.seller.createdAt)}</small>
+          <small>{item.seller.location || 'Nairobi'} · on Mnada since {memberSince(item.seller.createdAt)}</small>
         </span>
       </Link>
 

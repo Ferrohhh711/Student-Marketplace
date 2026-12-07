@@ -32,7 +32,7 @@ const schema = z.object({
     MPESA_CONSUMER_SECRET: z.string().optional().default(''),
     MPESA_SHORTCODE: z.string().optional().default(''),
     MPESA_PASSKEY: z.string().optional().default(''),
-    // Public https address Safaricom calls back when a payment completes, e.g. https://nairobiauction.co.ke
+    // Public https address Safaricom calls back when a payment completes, e.g. https://mnada.co.ke
     PUBLIC_URL: z.string().optional().default(''),
     // Random secret embedded in the callback URL so only Safaricom (who we gave it to) can hit it.
     MPESA_CALLBACK_SECRET: z.string().optional().default(''),

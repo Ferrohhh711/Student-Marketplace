@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 
 export function Wordmark() {
   return (
-    <Link to="/" className="wordmark" aria-label="Nairobi Auction home">
+    <Link to="/" className="wordmark" aria-label="Mnada home">
       <span className="wordmark__mark" aria-hidden="true">
         <svg viewBox="0 0 32 32" width="30" height="30">
           <defs>
@@ -17,7 +17,7 @@ export function Wordmark() {
           <circle cx="16" cy="16" r="3.4" fill="#c8ff4d" />
         </svg>
       </span>
-      <span className="wordmark__text">nairobi<span className="serif">auction</span></span>
+      <span className="wordmark__text">mnada<span className="serif">.</span></span>
     </Link>
   )
 }

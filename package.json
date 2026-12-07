@@ -1,5 +1,5 @@
 {
-  "name": "nairobi-auction",
+  "name": "mnada",
   "version": "1.0.0",
   "description": "Student furniture auction marketplace for Nairobi",
   "main": "server/server.js",
