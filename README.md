@@ -145,11 +145,11 @@ setting, and turns animation off for people who ask their device to reduce motio
 | POST | `/api/payments/commitment` | winner | pay the commitment fee by M-Pesa (fee mode) |
 | GET | `/api/payments/:id` | owner | payment status |
 | POST | `/api/payments/mpesa/callback/:secret` | Safaricom | payment result |
+| GET | `/api/health` | anyone | is the server and database up |
 
 **Live events** (socket.io, same origin). The client sends `watch` / `unwatch` with an item id.
 The server pushes `bid` and `closed` to an item's watchers, and `notification`, `message`
 and `payment` to the signed-in user's own devices.
-| GET | `/api/health` | anyone | is the server and database up |
 
 ## Auction rules
 
@@ -173,10 +173,10 @@ and `payment` to the signed-in user's own devices.
 |---|---|
 | Someone steals your login | Sessions live in an `httpOnly` cookie that page scripts can't read. They expire after 7 days and can be revoked on every device. |
 | Password database leaks | Passwords are bcrypt-hashed (cost 12), so they can't be reversed. |
-| Password guessing | 10 login attempts per 15 minutes per IP address. |
+| Password guessing | 10 login attempts per 15 minutes per phone number, plus 100 per network, so students sharing campus Wi-Fi aren't locked out together. |
 | Probing which phone numbers have accounts | Unknown number and wrong password give the same error and take the same time. |
 | Evil website makes your browser bid | `SameSite` cookies plus an Origin check on every change. |
-| Injected scripts (XSS) | Content-Security-Policy header. The new frontend will render user text safely. |
+| Injected scripts (XSS) | Content-Security-Policy header, and React escapes all user text when it renders it. |
 | NoSQL injection, junk input | Every request body and query is validated by a strict schema. |
 | Two bids at the same instant both "win" | Atomic check-and-update in MongoDB, covered by tests. |
 | Seller edits price or expiry after bidding | Whitelisted editable fields, locked once bids exist. |
