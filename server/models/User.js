@@ -2,52 +2,44 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema({
-    name: {
-        type: String,
-        required: [true, 'Name is required'],
-        trim: true,
-        maxlength: 100
-    },
-    phone: {
-        type: String,
-        required: [true, 'Phone number is required'],
-        unique: true,
-        trim: true,
-        match: [/^254\d{9}$/, 'Phone must be in format 254XXXXXXXXX']
-    },
-    password: {
-        type: String,
-        required: [true, 'Password is required'],
-        minlength: 6,
-        select: false  // Don't return password by default in queries
-    },
-    location: {
-        type: String,
-        trim: true,
-        default: ''
-    },
-    favorites: [{
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'Item'
-    }]
-}, {
-    timestamps: true  // adds createdAt and updatedAt
-});
+    name: { type: String, required: true, trim: true, maxlength: 80 },
+    // Stored in international format: 2547XXXXXXXX / 2541XXXXXXXX
+    phone: { type: String, required: true, unique: true, trim: true, match: /^254[17]\d{8}$/ },
+    // `select: false` means the password hash is never loaded unless we ask for it explicitly.
+    password: { type: String, required: true, select: false },
+    location: { type: String, trim: true, maxlength: 80, default: '' },
+    favorites: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Item' }],
+    // Strikes for not following through on a won auction. 2 in 6 months blocks bidding.
+    strikes: [{
+        item: { type: mongoose.Schema.Types.ObjectId, ref: 'Item' },
+        reason: { type: String, enum: ['no-confirm', 'declined', 'no-show'] },
+        at: { type: Date, default: Date.now },
+    }],
+    // Bumped on logout-everywhere / password change: every older session token stops working.
+    tokenVersion: { type: Number, default: 0, select: false },
+}, { timestamps: true });
 
-// Hash password before saving
-// 📚 CONCEPT: Mongoose "middleware" — code that runs automatically before certain operations.
-// pre('save') runs before every .save() or .create(). We use it to hash passwords
-// so we never store plain text passwords in the database.
-// In Mongoose 9.x, async middleware doesn't use next() — just return or throw.
+// Passwords are hashed with bcrypt before saving. A hash is one-way: even if the
+// database leaked, the original passwords can't be read back out of it.
+// Cost 12 = each guess takes ~quarter of a second, which makes brute force impractical.
 userSchema.pre('save', async function () {
     if (!this.isModified('password')) return;
-    const salt = await bcrypt.genSalt(10);
-    this.password = await bcrypt.hash(this.password, salt);
+    this.password = await bcrypt.hash(this.password, 12);
 });
 
-// Compare entered password with hashed password
-userSchema.methods.matchPassword = async function (enteredPassword) {
-    return await bcrypt.compare(enteredPassword, this.password);
+userSchema.methods.matchPassword = function (candidate) {
+    return bcrypt.compare(candidate, this.password);
+};
+
+const STRIKE_LIMIT = 2;
+const STRIKE_MEMORY_MS = 180 * 24 * 60 * 60 * 1000;
+
+userSchema.methods.activeStrikes = function (now = Date.now()) {
+    return (this.strikes || []).filter(s => now - new Date(s.at).getTime() < STRIKE_MEMORY_MS);
+};
+userSchema.methods.canBid = function () {
+    return this.activeStrikes().length < STRIKE_LIMIT;
 };
 
 module.exports = mongoose.model('User', userSchema);
+module.exports.STRIKE_LIMIT = STRIKE_LIMIT;

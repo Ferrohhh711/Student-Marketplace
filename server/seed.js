@@ -1,159 +1,136 @@
-// seed.js — Populate the database with sample items
-// Run: node server/seed.js
-
-require('dotenv').config();
+// Fills a DEVELOPMENT database with a lived-in demo: students, live auctions,
+// bidding wars, auctions about to end, a won item awaiting its deposit, and a chat.
+// Run: npm run seed     (wipes the database first!)
+const fs = require('fs/promises');
+const path = require('path');
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+const env = require('./config/env');
 const connectDB = require('./config/db');
 const User = require('./models/User');
 const Item = require('./models/Item');
 const Bid = require('./models/Bid');
+const Conversation = require('./models/Conversation');
+const Message = require('./models/Message');
+const Notification = require('./models/Notification');
+const { saveImages, LOCAL_DIR } = require('./services/images');
 
-const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000;
-
-async function seed() {
-    await connectDB();
-
-    // Clear existing data
-    await User.deleteMany({});
-    await Item.deleteMany({});
-    await Bid.deleteMany({});
-    console.log('🗑️  Cleared existing data');
-
-    // Create a demo seller
-    const seller = await User.create({
-        name: 'Felix Robinson',
-        phone: '254712345678',
-        password: 'password123',
-        location: 'Westlands, Nairobi'
-    });
-    console.log(`👤 Created seller: ${seller.name} (${seller.phone})`);
-
-    // Create a demo buyer
-    const buyer = await User.create({
-        name: 'Mary Wanjiku',
-        phone: '254700111222',
-        password: 'password123',
-        location: 'Juja, Kiambu'
-    });
-    console.log(`👤 Created buyer: ${buyer.name} (${buyer.phone})`);
-
-    // Seed items
-    const items = await Item.create([
-        {
-            seller: seller._id,
-            name: 'Modern Couch',
-            description: 'Comfortable 3-seater couch in great condition. Perfect for a student apartment.',
-            location: 'Westlands, Nairobi',
-            price: 5000,
-            startingPrice: 5000,
-            category: 'Seating',
-            condition: 'Used - Good',
-            tradeIn: true,
-            image: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=400',
-            expiresAt: new Date(Date.now() + AUCTION_DURATION_MS),
-            status: 'active'
-        },
-        {
-            seller: seller._id,
-            name: 'Queen Size Bed',
-            description: 'Solid wood queen bed frame with mattress. Moving out so selling cheap.',
-            location: 'Juja (JKUAT Area)',
-            price: 12000,
-            startingPrice: 12000,
-            category: 'Sleeping',
-            condition: 'Used - Like New',
-            tradeIn: false,
-            image: 'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?w=400',
-            expiresAt: new Date(Date.now() + AUCTION_DURATION_MS),
-            status: 'active'
-        },
-        {
-            seller: buyer._id,
-            name: 'Study Desk',
-            description: 'Clean wooden study desk with drawer. Great for exam prep!',
-            location: 'South B, Nairobi',
-            price: 3500,
-            startingPrice: 3500,
-            category: 'Tables',
-            condition: 'Used - Good',
-            tradeIn: true,
-            image: 'https://images.unsplash.com/photo-1518455027359-f3f8164ba6bd?w=400',
-            expiresAt: new Date(Date.now() + AUCTION_DURATION_MS),
-            status: 'active'
-        },
-        {
-            seller: seller._id,
-            name: 'Bookshelf Unit',
-            description: '4-tier bookshelf. Sturdy and well-maintained.',
-            location: 'Kilimani, Nairobi',
-            price: 2500,
-            startingPrice: 2500,
-            category: 'Storage',
-            condition: 'Used - Good',
-            tradeIn: false,
-            image: 'https://images.unsplash.com/photo-1507842217343-583bb7270b66?w=400',
-            expiresAt: new Date(Date.now() + AUCTION_DURATION_MS),
-            status: 'active'
-        },
-        {
-            seller: buyer._id,
-            name: 'Mini Fridge',
-            description: 'Small dorm fridge, works perfectly. Great for keeping drinks cold.',
-            location: 'Rongai, Kajiado',
-            price: 8000,
-            startingPrice: 8000,
-            category: 'Electronics',
-            condition: 'Used - Like New',
-            tradeIn: false,
-            image: 'https://images.unsplash.com/photo-1571175443880-49e1d25b2bc5?w=400',
-            expiresAt: new Date(Date.now() + AUCTION_DURATION_MS),
-            status: 'active'
-        },
-        {
-            seller: seller._id,
-            name: 'Office Chair',
-            description: 'Ergonomic rolling office chair. Adjustable height.',
-            location: 'CBD, Nairobi',
-            price: 4500,
-            startingPrice: 4500,
-            category: 'Seating',
-            condition: 'Used - Good',
-            tradeIn: true,
-            image: 'https://images.unsplash.com/photo-1592078615290-033ee584e267?w=400',
-            expiresAt: new Date(Date.now() + AUCTION_DURATION_MS),
-            status: 'active'
-        }
-    ]);
-
-    console.log(`📦 Created ${items.length} items`);
-
-    // Add some sample bids
-    const bid1 = await Bid.create({
-        item: items[0]._id,
-        bidder: buyer._id,
-        amount: 5500
-    });
-    await Item.findByIdAndUpdate(items[0]._id, { price: 5500 });
-
-    const bid2 = await Bid.create({
-        item: items[1]._id,
-        bidder: buyer._id,
-        amount: 12500
-    });
-    await Item.findByIdAndUpdate(items[1]._id, { price: 12500 });
-
-    console.log('🔨 Created sample bids');
-
-    console.log('\n✅ Seed complete! Demo accounts:');
-    console.log('   Seller: 254712345678 / password123');
-    console.log('   Buyer:  254700111222 / password123');
-
-    await mongoose.disconnect();
-    process.exit(0);
+if (env.isProd) {
+    console.error('Refusing to seed: NODE_ENV is production and this script deletes data.');
+    process.exit(1);
 }
 
-seed().catch(err => {
-    console.error('❌ Seed failed:', err);
-    process.exit(1);
-});
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+const ASSETS = path.join(__dirname, 'seed-assets');
+
+// [photo, name, category, condition, location, startingPrice, endsIn, seller, description, bids]
+// bids: list of [bidderKey, amount]
+const LISTINGS = [
+    ['green-velvet-sofa', 'Emerald velvet sofa', 'Seating', 'Used - Like New', 'Kilimani', 14000, 7 * MIN, 'felix',
+        'Three-seater in deep green velvet, solid wood legs. Bought last year, moving to Mombasa so it has to go.', [['mary', 14000], ['brian', 15000], ['achieng', 16000], ['mary', 16800]]],
+    ['study-desk', 'Trestle study desk + mesh chair', 'Tables', 'Used - Good', 'Madaraka', 6500, 26 * MIN, 'achieng',
+        'Desk is 140cm wide, fits a monitor and books with room to spare. Chair height adjusts. Picked up from Strathmore hostels.', [['brian', 6500], ['kevin', 6900]]],
+    ['retro-fridge', 'Mint retro mini fridge', 'Electronics', 'Used - Good', 'Parklands', 9000, 3 * HOUR, 'kevin',
+        '90 litres, freezer compartment, very quiet. The colour gets compliments.', [['mary', 9000]]],
+    ['queen-bed', 'Upholstered queen bed + mattress', 'Sleeping', 'Used - Like New', 'Westlands', 22000, 11 * HOUR, 'felix',
+        'Tufted headboard, 8-inch mattress (one year old, always with protector). Bench not included.', []],
+    ['tan-leather-sofa', 'Tan leather three-seater', 'Seating', 'Used - Good', 'Lavington', 18000, 20 * HOUR, 'mary',
+        'Genuine leather, a few honest marks on the left arm. Seriously comfortable.', [['kevin', 18000], ['brian', 19000]]],
+    ['wardrobe', 'Two-door wooden wardrobe', 'Storage', 'Used - Fair', 'Kahawa Wendani', 7500, 28 * HOUR, 'brian',
+        'Hanging rail and two shelves. Comes apart for transport, I can help load it.', []],
+    ['yellow-armchair', 'Mustard reading armchair', 'Seating', 'Brand New', 'Kileleshwa', 8000, 31 * HOUR, 'achieng',
+        'Wrong colour for my place, never actually sat in. Still has the tag.', [['felix', 8000]]],
+    ['rust-bed', 'Pine bed frame, 4x6', 'Sleeping', 'Used - Good', 'Juja', 9500, 36 * HOUR, 'kevin',
+        'Solid pine, slatted base. Bedding not included (sorry, it\'s too nice).', []],
+    ['shelf-unit', 'Tall open shelving unit', 'Storage', 'Used - Like New', 'South B', 4500, 40 * HOUR, 'mary',
+        'Five shelves, 180cm tall. Perfect for books or a small kitchen.', [['achieng', 4500]]],
+    ['black-chair', 'Moulded dining chairs (set of 4)', 'Seating', 'Used - Good', 'Ngara', 6000, 44 * HOUR, 'brian',
+        'Black shell seats on beech legs. Price is for all four.', []],
+    ['side-table', 'Curved bedside table', 'Tables', 'Used - Like New', 'Kilimani', 3200, 46 * HOUR, 'felix',
+        'Bent-wood cubby with a shelf. Holds your phone, books and late-night snacks.', []],
+    ['bar-stool', 'Pale wood bar stool', 'Other', 'Used - Fair', 'Rongai', 1200, 47 * HOUR, 'kevin',
+        'Kitchen counter height. A little wobbly, nothing a screwdriver can\'t fix.', []],
+];
+
+const USERS = {
+    felix: { name: 'Felix Robinson', phone: '254712345678', location: 'Kilimani' },
+    mary: { name: 'Mary Wanjiku', phone: '254700111222', location: 'Juja' },
+    brian: { name: 'Brian Otieno', phone: '254711223344', location: 'Madaraka' },
+    achieng: { name: 'Achieng Atieno', phone: '254722334455', location: 'Parklands' },
+    kevin: { name: 'Kevin Mutua', phone: '254733445566', location: 'Rongai' },
+};
+
+async function photo(name) {
+    const buffer = await fs.readFile(path.join(ASSETS, `${name}.jpg`));
+    const [url] = await saveImages([{ buffer }]);
+    return url;
+}
+
+async function seed() {
+    await connectDB(env.MONGODB_URI);
+    await mongoose.connection.db.dropDatabase();
+    await fs.rm(LOCAL_DIR, { recursive: true, force: true }); // old local photos
+    await Promise.all(mongoose.modelNames().map(n => mongoose.model(n).syncIndexes()));
+
+    const users = {};
+    for (const [key, u] of Object.entries(USERS)) users[key] = await User.create({ ...u, password: 'password123' });
+
+    const now = Date.now();
+    for (const [img, name, category, condition, location, startingPrice, endsIn, sellerKey, description, bids] of LISTINGS) {
+        const createdAt = new Date(now + endsIn - Item.AUCTION_DURATION_MS);
+        const item = await Item.create({
+            seller: users[sellerKey]._id, name, category, condition, location, description, startingPrice,
+            price: startingPrice, tradeIn: category === 'Seating' || category === 'Storage',
+            images: [await photo(img)], expiresAt: new Date(now + endsIn), views: 20 + Math.floor(Math.random() * 180),
+            createdAt,
+        });
+        let t = createdAt.getTime();
+        for (const [bidderKey, amount] of bids) {
+            t += Math.random() * (now - t) * 0.6;
+            await Bid.create({ item: item._id, bidder: users[bidderKey]._id, amount, createdAt: new Date(t) });
+        }
+        if (bids.length) {
+            const [lastKey, lastAmount] = bids[bids.length - 1];
+            await Item.updateOne({ _id: item._id }, { price: lastAmount, bidCount: bids.length, highestBidder: users[lastKey]._id });
+        }
+    }
+
+    // A finished auction Mary won: she has 24h to confirm she'll collect it.
+    const won = await Item.create({
+        seller: users.brian._id, name: 'Floor lamp + nightstand set', category: 'Other', condition: 'Used - Good',
+        location: 'Madaraka', description: 'Bedside table with drawer and a warm-light lamp.', startingPrice: 2500,
+        price: 3100, bidCount: 2, highestBidder: users.mary._id, winner: users.mary._id, status: 'sold',
+        images: [await photo('bed-nightstand')], expiresAt: new Date(now - 2 * HOUR), closedAt: new Date(now - 2 * HOUR),
+        commitDueAt: new Date(now + 22 * HOUR), commitFee: Item.commitFeeFor(3100),
+    });
+    await Bid.create([
+        { item: won._id, bidder: users.kevin._id, amount: 2500, createdAt: new Date(now - 10 * HOUR) },
+        { item: won._id, bidder: users.mary._id, amount: 3100, createdAt: new Date(now - 3 * HOUR) },
+    ]);
+    await Notification.create({ user: users.mary._id, type: 'won', item: won._id, link: `/items/${won._id}`,
+        text: `You won ${won.name} for KES 3,100! Confirm within 24 hours that you'll collect it.` });
+
+    // A conversation between Mary (buyer) and Felix (seller) about the velvet sofa.
+    const sofa = await Item.findOne({ name: 'Emerald velvet sofa' });
+    const convo = await Conversation.create({ item: sofa._id, buyer: users.mary._id, seller: users.felix._id });
+    const chat = [
+        ['mary', 'Hi! Does the sofa fit through a standard door? My place in Juja is small', 50],
+        ['felix', 'Yes, the legs unscrew. It went through my hostel door no problem.', 44],
+        ['mary', 'Perfect. Can I come see it Saturday morning?', 12],
+    ];
+    for (const [who, body, minsAgo] of chat) {
+        await Message.create({ conversation: convo._id, sender: users[who]._id, body, createdAt: new Date(now - minsAgo * MIN) });
+    }
+    await Conversation.updateOne({ _id: convo._id }, {
+        lastMessage: { body: chat[2][1], sender: users.mary._id, at: new Date(now - 12 * MIN) }, unreadSeller: 1,
+    });
+    await Notification.create({ user: users.mary._id, type: 'outbid', item: sofa._id, link: `/items/${sofa._id}`,
+        text: 'You\'ve been outbid on Emerald velvet sofa. New price: KES 16,000', read: true });
+
+    console.log(`Seeded ${LISTINGS.length + 1} auctions, ${Object.keys(USERS).length} users.`);
+    console.log('Demo logins (password: password123):');
+    for (const u of Object.values(USERS)) console.log(`  ${u.name.padEnd(16)} 0${u.phone.slice(3)}`);
+    await mongoose.disconnect();
+}
+
+seed().catch(err => { console.error(err); process.exit(1); });

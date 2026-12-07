@@ -1,48 +1,31 @@
 const express = require('express');
+const { z } = require('zod');
 const User = require('../models/User');
 const Item = require('../models/Item');
-const { protect } = require('../middleware/auth');
+const HttpError = require('../utils/httpError');
+const { validate, objectId } = require('../middleware/validate');
+const { requireAuth } = require('../middleware/auth');
+const { publicItem } = require('../utils/format');
 
 const router = express.Router();
+router.use(requireAuth);
+const params = validate({ params: z.object({ itemId: objectId }) });
 
-// POST /api/favorites/:itemId — toggle favorite
-router.post('/:itemId', protect, async (req, res) => {
-    try {
-        const item = await Item.findById(req.params.itemId);
-        if (!item) {
-            return res.status(404).json({ message: 'Item not found' });
-        }
-
-        const user = await User.findById(req.user._id);
-        const index = user.favorites.indexOf(item._id);
-
-        if (index > -1) {
-            // Remove from favorites
-            user.favorites.splice(index, 1);
-            await user.save();
-            res.json({ favorited: false, message: 'Removed from favorites' });
-        } else {
-            // Add to favorites
-            user.favorites.push(item._id);
-            await user.save();
-            res.json({ favorited: true, message: 'Added to favorites' });
-        }
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
+router.get('/', async (req, res) => {
+    const user = await User.findById(req.user._id).populate({ path: 'favorites', populate: { path: 'seller' } });
+    res.json(user.favorites.filter(Boolean).map(i => publicItem(i)));
 });
 
-// GET /api/favorites — get user's favorite items
-router.get('/', protect, async (req, res) => {
-    try {
-        const user = await User.findById(req.user._id).populate({
-            path: 'favorites',
-            populate: { path: 'seller', select: 'name phone location' }
-        });
-        res.json(user.favorites);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
+// PUT = save, DELETE = unsave. Each is safe to repeat ($addToSet never duplicates).
+router.put('/:itemId', params, async (req, res) => {
+    if (!(await Item.exists({ _id: req.valid.params.itemId }))) throw new HttpError(404, 'Item not found');
+    await User.updateOne({ _id: req.user._id }, { $addToSet: { favorites: req.valid.params.itemId } });
+    res.status(204).end();
+});
+
+router.delete('/:itemId', params, async (req, res) => {
+    await User.updateOne({ _id: req.user._id }, { $pull: { favorites: req.valid.params.itemId } });
+    res.status(204).end();
 });
 
 module.exports = router;

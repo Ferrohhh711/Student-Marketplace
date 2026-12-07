@@ -1,44 +1,63 @@
+// Login sessions.
+//
+// After login we put a signed token (JWT) in an "httpOnly" cookie.
+//  - httpOnly: JavaScript in the page cannot read it, so even if an attacker
+//    sneaks a script onto the site, they can't steal the session.
+//  - secure (in production): only sent over HTTPS.
+//  - sameSite=lax: the browser won't attach it to forms posted from other sites.
+// The old version stored the token in localStorage, readable by any script.
 const jwt = require('jsonwebtoken');
+const env = require('../config/env');
 const User = require('../models/User');
+const HttpError = require('../utils/httpError');
 
-// Protect routes — require valid JWT
-const protect = async (req, res, next) => {
-    let token;
+const COOKIE = 'na_session';
+const SESSION_DAYS = 7;
 
-    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-        token = req.headers.authorization.split(' ')[1];
-    }
+function setSessionCookie(res, user) {
+    const token = jwt.sign({ v: user.tokenVersion || 0 }, env.JWT_SECRET, {
+        subject: String(user._id),
+        expiresIn: `${SESSION_DAYS}d`,
+        algorithm: 'HS256',
+    });
+    res.cookie(COOKIE, token, {
+        httpOnly: true,
+        secure: env.isProd,
+        sameSite: 'lax',
+        maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000,
+        path: '/',
+    });
+}
 
-    if (!token) {
-        return res.status(401).json({ message: 'Not authorized — no token' });
-    }
+function clearSessionCookie(res) {
+    res.clearCookie(COOKIE, { httpOnly: true, secure: env.isProd, sameSite: 'lax', path: '/' });
+}
 
+async function userFromRequest(req) {
+    return userFromToken(req.cookies?.[COOKIE]);
+}
+
+async function userFromToken(token) {
+    if (!token) return null;
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        req.user = await User.findById(decoded.id);
-        if (!req.user) {
-            return res.status(401).json({ message: 'User not found' });
-        }
-        next();
-    } catch (err) {
-        return res.status(401).json({ message: 'Not authorized — invalid token' });
+        const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
+        const user = await User.findById(payload.sub).select('+tokenVersion');
+        if (!user || user.tokenVersion !== payload.v) return null; // revoked session
+        return user;
+    } catch {
+        return null; // expired or tampered token
     }
-};
+}
 
-// Optional auth — attaches user if token present, but doesn't block
-const optionalAuth = async (req, res, next) => {
-    let token;
-
-    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-        token = req.headers.authorization.split(' ')[1];
-        try {
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
-            req.user = await User.findById(decoded.id);
-        } catch (err) {
-            // Token invalid — continue without user
-        }
-    }
+async function requireAuth(req, res, next) {
+    req.user = await userFromRequest(req);
+    if (!req.user) return next(new HttpError(401, 'Please sign in'));
     next();
-};
+}
 
-module.exports = { protect, optionalAuth };
+async function optionalAuth(req, res, next) {
+    req.user = await userFromRequest(req);
+    next();
+}
+
+module.exports = { requireAuth, optionalAuth, setSessionCookie, clearSessionCookie, userFromToken, COOKIE };

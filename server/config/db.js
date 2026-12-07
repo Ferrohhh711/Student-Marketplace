@@ -1,13 +1,11 @@
 const mongoose = require('mongoose');
 
-const connectDB = async () => {
-    try {
-        const conn = await mongoose.connect(process.env.MONGODB_URI);
-        console.log(`✅ MongoDB connected: ${conn.connection.host}`);
-    } catch (err) {
-        console.error(`❌ MongoDB connection error: ${err.message}`);
-        process.exit(1);
-    }
-};
+// Reject unknown fields in queries instead of silently ignoring them.
+mongoose.set('strictQuery', true);
+
+async function connectDB(uri) {
+    await mongoose.connect(uri);
+    console.log(`MongoDB connected: ${mongoose.connection.host}/${mongoose.connection.name}`);
+}
 
 module.exports = connectDB;

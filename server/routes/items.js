@@ -1,217 +1,200 @@
 const express = require('express');
+const { z } = require('zod');
 const Item = require('../models/Item');
-const { protect, optionalAuth } = require('../middleware/auth');
-const { uploadImage, uploadMultipleImages, isConfigured: isCloudinaryConfigured } = require('../utils/cloudinary');
+const Bid = require('../models/Bid');
+const User = require('../models/User');
+const HttpError = require('../utils/httpError');
+const { validate, objectId } = require('../middleware/validate');
+const { requireAuth, optionalAuth } = require('../middleware/auth');
+const { publicItem, escapeRegex } = require('../utils/format');
+const { isOurImageUrl } = require('../services/images');
+const handover = require('../services/handover');
+const env = require('../config/env');
+const { notify } = require('../services/notify');
 
+const { CATEGORIES, CONDITIONS, AUCTION_DURATION_MS } = Item;
 const router = express.Router();
+const idParams = { params: z.object({ id: objectId }) };
 
-// GET /api/items — list items with filters, search, sort, pagination
-router.get('/', optionalAuth, async (req, res) => {
-    try {
-        const { search, category, condition, sort, page = 1, limit = 20 } = req.query;
-        const query = { status: 'active' };
+const itemFields = {
+    name: z.string().trim().min(3, 'Name is too short').max(120),
+    description: z.string().trim().max(2000),
+    location: z.string().trim().min(2, 'Add a location').max(80),
+    category: z.enum(CATEGORIES),
+    condition: z.enum(CONDITIONS),
+    images: z.array(z.string().refine(isOurImageUrl, 'Photos must be uploaded through the app')).min(1, 'Add at least one photo').max(6),
+    tradeIn: z.boolean(),
+    startingPrice: z.number().int('Use whole shillings').min(0).max(10_000_000),
+};
 
-        // Search by name/location
-        if (search) {
-            query.$or = [
-                { name: { $regex: search, $options: 'i' } },
-                { location: { $regex: search, $options: 'i' } }
-            ];
-        }
-
-        // Filter by category
-        if (category && category !== 'all') {
-            query.category = category;
-        }
-
-        // Filter by condition
-        if (condition && condition !== 'any') {
-            query.condition = condition;
-        }
-
-        // Sort options
-        let sortObj = { createdAt: -1 }; // default: newest first
-        if (sort === 'price-asc') sortObj = { price: 1 };
-        else if (sort === 'price-desc') sortObj = { price: -1 };
-        else if (sort === 'oldest') sortObj = { createdAt: 1 };
-
-        const skip = (parseInt(page) - 1) * parseInt(limit);
-        const total = await Item.countDocuments(query);
-        const items = await Item.find(query)
-            .populate('seller', 'name phone location')
-            .sort(sortObj)
-            .skip(skip)
-            .limit(parseInt(limit));
-
-        res.json({
-            items,
-            page: parseInt(page),
-            totalPages: Math.ceil(total / parseInt(limit)),
-            total
-        });
-    } catch (err) {
-        res.status(500).json({ message: 'Server error', error: err.message });
+// GET /api/items — browse live auctions
+router.get('/', validate({
+    query: z.object({
+        search: z.string().trim().max(60).optional(),
+        category: z.enum(CATEGORIES).optional(),
+        condition: z.enum(CONDITIONS).optional(),
+        sort: z.enum(['newest', 'ending-soon', 'price-asc', 'price-desc']).default('newest'),
+        page: z.coerce.number().int().min(1).max(500).default(1),
+        limit: z.coerce.number().int().min(1).max(50).default(20),
+    }),
+}), async (req, res) => {
+    const { search, category, condition, sort, page, limit } = req.valid.query;
+    const query = { status: 'active', expiresAt: { $gt: new Date() } };
+    if (category) query.category = category;
+    if (condition) query.condition = condition;
+    if (search) {
+        const rx = new RegExp(escapeRegex(search), 'i');
+        query.$or = [{ name: rx }, { location: rx }, { description: rx }];
     }
+    const sortBy = {
+        newest: { createdAt: -1 },
+        'ending-soon': { expiresAt: 1 },
+        'price-asc': { price: 1 },
+        'price-desc': { price: -1 },
+    }[sort];
+
+    const [total, items] = await Promise.all([
+        Item.countDocuments(query),
+        Item.find(query).populate('seller').sort(sortBy).skip((page - 1) * limit).limit(limit),
+    ]);
+    res.json({ items: items.map(i => publicItem(i)), page, totalPages: Math.max(1, Math.ceil(total / limit)), total });
 });
 
-// GET /api/items/my — get current user's listings (auth required)
-router.get('/my', protect, async (req, res) => {
-    try {
-        const items = await Item.find({ seller: req.user._id })
-            .populate('seller', 'name phone location')
-            .sort({ createdAt: -1 });
-        res.json(items);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
+// GET /api/items/mine — everything I've listed, any status
+router.get('/mine', requireAuth, async (req, res) => {
+    const items = await Item.find({ seller: req.user._id }).populate('seller').sort({ createdAt: -1 });
+    res.json(items.map(i => publicItem(i)));
 });
 
-// GET /api/items/seller/:userId — get all items by a seller (public)
-router.get('/seller/:userId', async (req, res) => {
-    try {
-        const items = await Item.find({ seller: req.params.userId })
-            .populate('seller', 'name phone location')
-            .sort({ createdAt: -1 });
-        res.json(items);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
+// GET /api/items/won — auctions I won (including second-chance offers), with seller contact
+router.get('/won', requireAuth, async (req, res) => {
+    const items = await Item.find({ winner: req.user._id, status: 'sold' }).populate('seller').sort({ closedAt: -1 });
+    res.json(items.map(i => publicItem(i, { includeContact: true })));
 });
 
-// GET /api/items/:id — get single item (increments views)
-router.get('/:id', optionalAuth, async (req, res) => {
-    try {
-        const item = await Item.findByIdAndUpdate(
-            req.params.id,
-            { $inc: { views: 1 } },
-            { new: true }
-        ).populate('seller', 'name phone location');
-
-        if (!item) {
-            return res.status(404).json({ message: 'Item not found' });
-        }
-
-        res.json(item);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
+// GET /api/items/:id — one item. Seller's phone is only shown to signed-in users.
+router.get('/:id', optionalAuth, validate(idParams), async (req, res) => {
+    const item = await Item.findById(req.valid.params.id).populate('seller', '+phone');
+    if (!item) throw new HttpError(404, 'Item not found');
+    const viewerId = req.user?._id?.toString();
+    if (viewerId !== item.seller?._id.toString()) {
+        await Item.updateOne({ _id: item._id }, { $inc: { views: 1 } });
     }
+    const out = publicItem(item, { includeContact: Boolean(req.user) });
+    out.youAreHighestBidder = Boolean(viewerId && item.highestBidder?.toString() === viewerId);
+    res.json(out);
 });
 
-// POST /api/items — create listing (auth required)
-router.post('/', protect, async (req, res) => {
-    try {
-        const { name, description, location, price, category, condition, image, images, tradeIn } = req.body;
-
-        const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000;
-
-        // Handle image uploads
-        let finalImage = image || '';
-        let finalImages = [];
-
-        if (isCloudinaryConfigured()) {
-            // Upload multiple images if provided
-            if (images && images.length > 0) {
-                finalImages = await uploadMultipleImages(images);
-                finalImage = finalImages[0];
-            } else if (image && image.startsWith('data:')) {
-                // Single image upload
-                const uploaded = await uploadImage(image);
-                finalImage = uploaded.url;
-                finalImages = [uploaded.url];
-            }
-        } else {
-            // No Cloudinary — store as-is (base64 or URL)
-            if (images && images.length > 0) {
-                finalImages = images;
-                finalImage = images[0];
-            }
-        }
-
-        const item = await Item.create({
-            seller: req.user._id,
-            name,
-            description,
-            location,
-            price,
-            startingPrice: price,
-            category,
-            condition,
-            image: finalImage,
-            images: finalImages.length > 0 ? finalImages : (finalImage ? [finalImage] : []),
-            tradeIn: tradeIn || false,
-            expiresAt: new Date(Date.now() + AUCTION_DURATION_MS)
-        });
-
-        const populated = await item.populate('seller', 'name phone location');
-        res.status(201).json(populated);
-    } catch (err) {
-        if (err.name === 'ValidationError') {
-            const messages = Object.values(err.errors).map(e => e.message);
-            return res.status(400).json({ message: messages.join(', ') });
-        }
-        res.status(500).json({ message: 'Server error', error: err.message });
-    }
+// POST /api/items — create a listing
+router.post('/', requireAuth, validate({
+    body: z.object({
+        ...itemFields,
+        description: itemFields.description.default(''),
+        tradeIn: itemFields.tradeIn.default(false),
+    }).strict(),
+}), async (req, res) => {
+    const data = req.valid.body;
+    const item = await Item.create({
+        ...data,
+        seller: req.user._id,
+        price: data.startingPrice,
+        expiresAt: new Date(Date.now() + AUCTION_DURATION_MS),
+    });
+    await item.populate('seller');
+    res.status(201).json(publicItem(item));
 });
 
-// PUT /api/items/:id — update listing (owner only)
-router.put('/:id', protect, async (req, res) => {
-    try {
-        const item = await Item.findById(req.params.id);
-        if (!item) {
-            return res.status(404).json({ message: 'Item not found' });
-        }
+// PATCH /api/items/:id — edit my listing.
+// Only listed fields can change — never price, status, expiry, or the seller.
+// Once someone has bid, only the description, location and trade-in flag can
+// change, so a seller can't swap the photos or details after people commit money.
+router.patch('/:id', requireAuth, validate({
+    ...idParams,
+    body: z.object(itemFields).partial().strict(),
+}), async (req, res) => {
+    const item = await Item.findById(req.valid.params.id);
+    if (!item) throw new HttpError(404, 'Item not found');
+    if (!item.seller.equals(req.user._id)) throw new HttpError(403, 'You can only edit your own listings');
+    if (item.status !== 'active') throw new HttpError(409, 'This auction has closed');
 
-        if (item.seller.toString() !== req.user._id.toString()) {
-            return res.status(403).json({ message: 'Not authorized — you can only edit your own listings' });
-        }
-
-        const updates = { ...req.body };
-        delete updates.seller;
-        delete updates._id;
-
-        // Handle image uploads on update
-        if (isCloudinaryConfigured()) {
-            if (updates.images && updates.images.length > 0) {
-                const hasNewImages = updates.images.some(img => img.startsWith('data:'));
-                if (hasNewImages) {
-                    updates.images = await uploadMultipleImages(updates.images);
-                    updates.image = updates.images[0];
-                }
-            } else if (updates.image && updates.image.startsWith('data:')) {
-                const uploaded = await uploadImage(updates.image);
-                updates.image = uploaded.url;
-                updates.images = [uploaded.url];
-            }
-        }
-
-        const updated = await Item.findByIdAndUpdate(req.params.id, updates, {
-            new: true,
-            runValidators: true
-        }).populate('seller', 'name phone location');
-
-        res.json(updated);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
+    const updates = req.valid.body;
+    if (item.bidCount > 0) {
+        const locked = Object.keys(updates).filter(k => !['description', 'location', 'tradeIn'].includes(k));
+        if (locked.length) throw new HttpError(409, `Can't change ${locked.join(', ')} after bidding has started`);
+    } else if (updates.startingPrice !== undefined) {
+        updates.price = updates.startingPrice;
     }
+    Object.assign(item, updates);
+    await item.save();
+    await item.populate('seller');
+    res.json(publicItem(item));
 });
 
-// DELETE /api/items/:id — delete listing (owner only)
-router.delete('/:id', protect, async (req, res) => {
-    try {
-        const item = await Item.findById(req.params.id);
-        if (!item) {
-            return res.status(404).json({ message: 'Item not found' });
-        }
+// DELETE /api/items/:id — only allowed before anyone has bid
+router.delete('/:id', requireAuth, validate(idParams), async (req, res) => {
+    const item = await Item.findById(req.valid.params.id);
+    if (!item) throw new HttpError(404, 'Item not found');
+    if (!item.seller.equals(req.user._id)) throw new HttpError(403, 'You can only delete your own listings');
+    if (item.bidCount > 0) throw new HttpError(409, "Can't delete an auction that already has bids");
+    await Promise.all([
+        item.deleteOne(),
+        Bid.deleteMany({ item: item._id }),
+        User.updateMany({ favorites: item._id }, { $pull: { favorites: item._id } }),
+    ]);
+    res.status(204).end();
+});
 
-        if (item.seller.toString() !== req.user._id.toString()) {
-            return res.status(403).json({ message: 'Not authorized' });
-        }
+// ---- After the auction (see services/handover.js) -------------------------------
 
-        await Item.findByIdAndDelete(req.params.id);
-        res.json({ message: 'Item deleted' });
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
+async function loadSold(req) {
+    const item = await Item.findById(req.valid.params.id);
+    if (!item) throw new HttpError(404, 'Item not found');
+    if (item.status !== 'sold') throw new HttpError(409, 'This item is not awaiting handover');
+    return item;
+}
+
+// POST /api/items/:id/commit — winner: "I'll collect it" (free mode only; fee mode commits via payment)
+router.post('/:id/commit', requireAuth, validate(idParams), async (req, res) => {
+    if (env.COMMITMENT_MODE === 'fee') throw new HttpError(409, 'Pay the commitment fee to confirm');
+    const item = await loadSold(req);
+    if (!item.winner?.equals(req.user._id)) throw new HttpError(403, 'Only the winner can confirm');
+    const updated = await handover.commit(item._id, req.user._id);
+    if (!updated) throw new HttpError(409, 'The 24-hour window has closed');
+    await updated.populate('seller', '+phone');
+    res.json(publicItem(updated, { includeContact: true }));
+});
+
+// POST /api/items/:id/decline — winner backs out before committing.
+// A strike if they won outright; free if it was a second-chance offer.
+router.post('/:id/decline', requireAuth, validate(idParams), async (req, res) => {
+    const item = await loadSold(req);
+    if (!item.winner?.equals(req.user._id)) throw new HttpError(403, 'Only the winner can decline');
+    if (item.committedAt) throw new HttpError(409, "You've already confirmed. Message the seller if plans changed");
+    await handover.dropWinner(item, 'declined', { strike: !item.secondChance });
+    res.status(204).end();
+});
+
+// POST /api/items/:id/collected — seller: the buyer picked it up and paid. Deal done.
+router.post('/:id/collected', requireAuth, validate(idParams), async (req, res) => {
+    const item = await loadSold(req);
+    if (!item.seller.equals(req.user._id)) throw new HttpError(403, 'Only the seller can mark this');
+    const done = await Item.findOneAndUpdate(
+        { _id: item._id, status: 'sold', committedAt: { $ne: null }, collectedAt: null },
+        { $set: { collectedAt: new Date() } }, { returnDocument: 'after' }
+    );
+    if (!done) throw new HttpError(409, 'The buyer has to confirm before you can mark it collected');
+    notify(done.winner, { type: 'collected', item: done._id, link: `/items/${done._id}`,
+        text: `Enjoy your ${done.name}! The seller marked it as collected.` }).catch(() => {});
+    res.status(204).end();
+});
+
+// POST /api/items/:id/no-show — seller: buyer confirmed but never came. Strike + runner-up.
+router.post('/:id/no-show', requireAuth, validate(idParams), async (req, res) => {
+    const item = await loadSold(req);
+    if (!item.seller.equals(req.user._id)) throw new HttpError(403, 'Only the seller can report this');
+    if (!item.committedAt || item.collectedAt) throw new HttpError(409, 'Only a confirmed, uncollected sale can be reported');
+    await handover.dropWinner(item, 'no-show', { strike: true });
+    res.status(204).end();
 });
 
 module.exports = router;
