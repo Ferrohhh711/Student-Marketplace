@@ -1,66 +1,61 @@
 const express = require('express');
-const Bid = require('../models/Bid');
+const { z } = require('zod');
 const Item = require('../models/Item');
-const { protect } = require('../middleware/auth');
+const Bid = require('../models/Bid');
+const HttpError = require('../utils/httpError');
+const { validate, objectId } = require('../middleware/validate');
+const { requireAuth } = require('../middleware/auth');
+const { limits } = require('../middleware/security');
+const { maskedName } = require('../utils/format');
 
-const router = express.Router();
+const { minNextBid } = Item;
+const router = express.Router({ mergeParams: true });
+const itemParams = z.object({ itemId: objectId });
 
-// POST /api/bids/:itemId — place a bid
-router.post('/:itemId', protect, async (req, res) => {
-    try {
-        const { amount } = req.body;
-        const item = await Item.findById(req.params.itemId);
+// POST /api/items/:itemId/bids — place a bid
+//
+// The race-condition fix: two people bidding at the same instant used to both
+// "win", because we checked the price and then saved in two separate steps.
+// Now the save itself only succeeds if the price is still exactly what we
+// checked against (`price: item.price` in the filter). MongoDB applies that
+// check-and-update as one atomic operation, so only one of two simultaneous
+// bids can land; the other is told it was outbid.
+router.post('/', requireAuth, limits.bids, validate({
+    params: itemParams,
+    body: z.object({ amount: z.number().int('Bid in whole shillings').positive().max(10_000_000) }).strict(),
+}), async (req, res) => {
+    const { itemId } = req.valid.params;
+    const { amount } = req.valid.body;
+    const me = req.user._id;
 
-        if (!item) {
-            return res.status(404).json({ message: 'Item not found' });
-        }
+    const item = await Item.findById(itemId);
+    if (!item) throw new HttpError(404, 'Item not found');
+    if (item.status !== 'active' || item.expiresAt <= new Date()) throw new HttpError(409, 'This auction has ended');
+    if (item.seller.equals(me)) throw new HttpError(403, "You can't bid on your own item");
+    if (item.highestBidder?.equals(me)) throw new HttpError(409, "You're already the highest bidder");
 
-        if (item.status !== 'active') {
-            return res.status(400).json({ message: 'This auction has ended' });
-        }
+    const min = minNextBid(item);
+    if (amount < min) throw new HttpError(400, `Bid at least KES ${min.toLocaleString()}`, { minNextBid: min });
 
-        if (new Date() > item.expiresAt) {
-            await Item.findByIdAndUpdate(item._id, { status: 'expired' });
-            return res.status(400).json({ message: 'This auction has expired' });
-        }
+    const updated = await Item.findOneAndUpdate(
+        { _id: item._id, status: 'active', expiresAt: { $gt: new Date() }, price: item.price, bidCount: item.bidCount },
+        { $set: { price: amount, highestBidder: me }, $inc: { bidCount: 1 } },
+        { returnDocument: 'after' }
+    );
+    if (!updated) throw new HttpError(409, 'Someone just outbid you. Refresh to see the new price', { minNextBid: null });
 
-        if (item.seller.toString() === req.user._id.toString()) {
-            return res.status(400).json({ message: 'You cannot bid on your own item' });
-        }
-
-        if (amount <= item.price) {
-            return res.status(400).json({
-                message: `Bid must be higher than current price (KES ${item.price.toLocaleString()})`
-            });
-        }
-
-        // Create the bid
-        const bid = await Bid.create({
-            item: item._id,
-            bidder: req.user._id,
-            amount
-        });
-
-        // Update item's current price
-        await Item.findByIdAndUpdate(item._id, { price: amount });
-
-        const populated = await bid.populate('bidder', 'name phone');
-        res.status(201).json(populated);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error', error: err.message });
-    }
+    const bid = await Bid.create({ item: item._id, bidder: me, amount });
+    res.status(201).json({
+        bid: { _id: bid._id, amount, createdAt: bid.createdAt },
+        item: { _id: updated._id, price: updated.price, bidCount: updated.bidCount, minNextBid: minNextBid(updated), expiresAt: updated.expiresAt },
+    });
 });
 
-// GET /api/bids/:itemId — get bid history for an item
-router.get('/:itemId', async (req, res) => {
-    try {
-        const bids = await Bid.find({ item: req.params.itemId })
-            .populate('bidder', 'name phone')
-            .sort({ createdAt: -1 });
-        res.json(bids);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
+// GET /api/items/:itemId/bids — bid history, with bidder names masked ("Brian K.")
+router.get('/', validate({ params: itemParams }), async (req, res) => {
+    const bids = await Bid.find({ item: req.valid.params.itemId })
+        .populate('bidder', 'name').sort({ createdAt: -1 }).limit(50);
+    res.json(bids.map(b => ({ _id: b._id, amount: b.amount, createdAt: b.createdAt, bidder: maskedName(b.bidder?.name) })));
 });
 
 module.exports = router;

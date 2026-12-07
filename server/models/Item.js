@@ -1,94 +1,62 @@
 const mongoose = require('mongoose');
 
+const CATEGORIES = ['Seating', 'Tables', 'Storage', 'Sleeping', 'Electronics', 'Other'];
+const CONDITIONS = ['Used - Fair', 'Used - Good', 'Used - Like New', 'Brand New'];
+const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000;
+
 const itemSchema = new mongoose.Schema({
-    seller: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'User',
-        required: true
+    seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    description: { type: String, trim: true, maxlength: 2000, default: '' },
+    location: { type: String, required: true, trim: true, maxlength: 80 },
+    category: { type: String, required: true, enum: CATEGORIES },
+    condition: { type: String, required: true, enum: CONDITIONS },
+    images: {
+        type: [String],
+        validate: [v => v.length >= 1 && v.length <= 6, 'Add between 1 and 6 photos'],
     },
-    name: {
-        type: String,
-        required: [true, 'Item name is required'],
-        trim: true,
-        maxlength: 200
+    tradeIn: { type: Boolean, default: false },
+
+    // Auction state
+    startingPrice: { type: Number, required: true, min: 0 },
+    price: { type: Number, required: true, min: 0 },          // current highest bid (or starting price)
+    bidCount: { type: Number, default: 0 },
+    highestBidder: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    expiresAt: { type: Date, required: true },
+    status: { type: String, enum: ['active', 'sold', 'expired'], default: 'active' },
+    winner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    closedAt: { type: Date, default: null },
+    views: { type: Number, default: 0 },
+}, { timestamps: true });
+
+itemSchema.index({ status: 1, expiresAt: 1 });
+itemSchema.index({ status: 1, category: 1, createdAt: -1 });
+
+// Smallest amount the next bid must reach: at least KES 50 or 5% more,
+// whichever is bigger. Stops "KES 1 more" bidding wars.
+function minNextBid(item) {
+    if (item.bidCount === 0) return item.startingPrice > 0 ? item.startingPrice : 50;
+    const step = Math.max(50, Math.ceil((item.price * 0.05) / 10) * 10);
+    return item.price + step;
+}
+
+itemSchema.set('toJSON', {
+    transform(doc, ret) {
+        ret.minNextBid = minNextBid(ret);
+        delete ret.__v;
+        return ret;
     },
-    description: {
-        type: String,
-        trim: true,
-        default: ''
+});
+itemSchema.set('toObject', {
+    transform(doc, ret) {
+        ret.minNextBid = minNextBid(ret);
+        return ret;
     },
-    location: {
-        type: String,
-        required: [true, 'Location is required'],
-        trim: true
-    },
-    price: {
-        type: Number,
-        required: [true, 'Starting price is required'],
-        min: 0
-    },
-    startingPrice: {
-        type: Number,
-        min: 0
-    },
-    category: {
-        type: String,
-        required: true,
-        enum: ['Seating', 'Tables', 'Storage', 'Sleeping', 'Electronics', 'Other']
-    },
-    condition: {
-        type: String,
-        required: true,
-        enum: ['Used - Fair', 'Used - Good', 'Used - Like New', 'Brand New']
-    },
-    image: {
-        type: String,
-        default: ''
-    },
-    images: [{
-        type: String   // Array of Cloudinary URLs for multiple photos
-    }],
-    tradeIn: {
-        type: Boolean,
-        default: false
-    },
-    expiresAt: {
-        type: Date,
-        required: true
-    },
-    status: {
-        type: String,
-        enum: ['active', 'sold', 'expired'],
-        default: 'active'
-    },
-    views: {
-        type: Number,
-        default: 0
-    }
-}, {
-    timestamps: true
 });
 
-// Text index for search
-itemSchema.index({ name: 'text', description: 'text', location: 'text' });
-
-// Auto-expire: hook placeholder for future auto-expire logic
-itemSchema.pre(/^find/, function () {
-    // Could auto-update expired items here in the future
-});
-
-// Ensures JSON output includes the images array and keeps backward compat
-itemSchema.methods.toJSON = function () {
-    const obj = this.toObject();
-    // If images array is empty but image string exists, populate images
-    if ((!obj.images || obj.images.length === 0) && obj.image) {
-        obj.images = [obj.image];
-    }
-    // If image is empty but images has entries, set image to first
-    if (!obj.image && obj.images && obj.images.length > 0) {
-        obj.image = obj.images[0];
-    }
-    return obj;
-};
-
-module.exports = mongoose.model('Item', itemSchema);
+const Item = mongoose.model('Item', itemSchema);
+module.exports = Item;
+module.exports.CATEGORIES = CATEGORIES;
+module.exports.CONDITIONS = CONDITIONS;
+module.exports.AUCTION_DURATION_MS = AUCTION_DURATION_MS;
+module.exports.minNextBid = minNextBid;

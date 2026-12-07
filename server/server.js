@@ -1,50 +1,29 @@
-const express = require('express');
-const cors = require('cors');
-const path = require('path');
-require('dotenv').config();
-
+// Entry point: connect to the database, start the auction closer, then listen.
+const mongoose = require('mongoose');
+const env = require('./config/env');
 const connectDB = require('./config/db');
+const app = require('./app');
+const { startAuctionCloser } = require('./services/auctionCloser');
 
-// Route imports
-const authRoutes = require('./routes/auth');
-const itemRoutes = require('./routes/items');
-const bidRoutes = require('./routes/bids');
-const favoriteRoutes = require('./routes/favorites');
+async function main() {
+    await connectDB(env.MONGODB_URI);
+    const stopCloser = startAuctionCloser();
+    const server = app.listen(env.PORT, () => {
+        console.log(`Nairobi Auction API on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+    });
 
-const app = express();
+    // Finish in-flight requests before exiting when the host restarts us.
+    const shutdown = signal => {
+        console.log(`${signal} received, shutting down`);
+        stopCloser();
+        server.close(() => mongoose.disconnect().then(() => process.exit(0)));
+        setTimeout(() => process.exit(1), 10_000).unref();
+    };
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
+}
 
-// Connect to MongoDB
-connectDB();
-
-// Middleware
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));     // For base64 images (temporary)
-app.use(express.urlencoded({ extended: true }));
-
-// API Routes
-app.use('/api/auth', authRoutes);
-app.use('/api/items', itemRoutes);
-app.use('/api/bids', bidRoutes);
-app.use('/api/favorites', favoriteRoutes);
-
-// Serve frontend static files
-app.use(express.static(path.join(__dirname, '..', 'client')));
-
-// Catch-all: serve index.html for any non-API route
-// 📚 Express 5 requires named wildcard params: *path instead of just *
-app.get('*path', (req, res) => {
-    res.sendFile(path.join(__dirname, '..', 'client', 'index.html'));
-});
-
-// Error handling middleware
-app.use((err, req, res, next) => {
-    console.error('💥 Server Error:', err.stack);
-    res.status(500).json({ message: 'Something went wrong!' });
-});
-
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-    console.log(`\n🚀 Nairobi Auction Server running on http://localhost:${PORT}`);
-    console.log(`📁 Serving frontend from: ${path.join(__dirname, '..', 'client')}`);
-    console.log(`📡 API available at: http://localhost:${PORT}/api\n`);
+main().catch(err => {
+    console.error('Failed to start:', err.message);
+    process.exit(1);
 });
